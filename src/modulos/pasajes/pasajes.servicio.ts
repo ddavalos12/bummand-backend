@@ -367,6 +367,7 @@ export class PasajesServicio {
     }
 
     const apoyo_crudo = (dto.apoyo_realizado ?? dto.apoyoRealizado ?? '').trim();
+    const calles_crudas = (dto.calles_declaradas ?? dto.callesDeclaradas)?.trim();
     const nuevo_recorrido = this.recorridoRepositorio.create({
       solicitud_id: solicitud.id,
       fecha: new Date(dto.fecha),
@@ -380,7 +381,7 @@ export class PasajesServicio {
       lng_origen: dto.lng_origen ?? dto.lngOrigen,
       lat_destino: dto.lat_destino ?? dto.latDestino,
       lng_destino: dto.lng_destino ?? dto.lngDestino,
-      calles_declaradas: dto.calles_declaradas ?? dto.callesDeclaradas ?? null,
+      calles_declaradas: calles_crudas || null,
       medio_transporte: dto.medio_transporte ?? dto.medioTransporte ?? null,
       detalle_tramos_json: dto.detalle_tramos_json ?? dto.detalleTramosJson ?? null,
     });

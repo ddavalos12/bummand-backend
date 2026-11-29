@@ -810,5 +810,60 @@ describe('AsistenciaServicio', () => {
       expect(reg.monto_multa_bs).toBe(20);
       expect(reg.horas_trabajadas_hms).toBe('00:00:00');
     });
+
+    it('debe soportar horario de apoyo en Sábado (dia_semana === 6) y horario vacío sin falsos retrasos', async () => {
+      // Sábado 28 de noviembre de 2026 a las 08:35 hora Bolivia (UTC-4 -> 12:35Z)
+      jest.useFakeTimers().setSystemTime(new Date('2026-11-28T12:35:00.000Z'));
+
+      becario_repo.findOne.mockResolvedValue({
+        id: 20,
+        usuario_id: 20,
+        horario_semanal: { sabado: '08:30 - 10:00' },
+        lugar_practica: {
+          id: 1,
+          nombre: 'Oficina Central Diaconía IFD - El Alto',
+          latitud: -16.500054,
+          longitud: -68.173455,
+          radio_tolerancia_m: 100,
+        },
+      });
+      asistencia_repo.findOne.mockResolvedValue(null);
+
+      const res_sabado = await servicio.registrarIngreso({
+        becario_id: 20,
+        tipo: TipoAsistencia.PRACTICAS,
+        latitud: -16.500054,
+        longitud: -68.173455,
+      });
+
+      expect(res_sabado.registro.dentro_de_horario).toBe(true);
+      expect(res_sabado.registro.minutos_retraso).toBe(0);
+      expect(res_sabado.registro.hora_prevista).toBe('08:30');
+
+      // Becario sin horario asignado ({})
+      becario_repo.findOne.mockResolvedValue({
+        id: 17,
+        usuario_id: 17,
+        horario_semanal: {},
+        lugar_practica: {
+          id: 1,
+          nombre: 'Oficina Central Diaconía IFD - El Alto',
+          latitud: -16.500054,
+          longitud: -68.173455,
+          radio_tolerancia_m: 100,
+        },
+      });
+
+      const res_sin_horario = await servicio.registrarIngreso({
+        becario_id: 17,
+        tipo: TipoAsistencia.PRACTICAS,
+        latitud: -16.500054,
+        longitud: -68.173455,
+      });
+
+      expect(res_sin_horario.registro.dentro_de_horario).toBe(true);
+      expect(res_sin_horario.registro.minutos_retraso).toBe(0);
+      expect(res_sin_horario.registro.hora_prevista).toBeNull();
+    });
   });
 });

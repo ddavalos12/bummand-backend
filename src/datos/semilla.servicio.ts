@@ -18,6 +18,7 @@ import { Cuestionario } from '../modulos/evaluaciones/entidades/cuestionario.ent
 import { PreguntaCuestionario } from '../modulos/evaluaciones/entidades/pregunta-cuestionario.entidad';
 import { PREGUNTAS_BIENESTAR_DEFECTO } from '../modulos/evaluaciones/constantes/preguntas-bienestar.constantes';
 import { hashearContrasena } from '../utilidades/hash.utilidad';
+import { esPeriodoSemestreIOculto } from '../utilidades/periodo-evaluacion.utilidad';
 import {
   ADMINISTRADORES_SEMILLA,
   SUPERVISORES_SEMILLA,
@@ -96,6 +97,8 @@ export class SemillaServicio implements OnModuleInit {
         await this.asegurarAdministradorPrimario();
       }
       await this.sincronizarSupervisoresYBecariosDesignados();
+      await this.sincronizarPeriodosOficiales();
+      await this.sincronizarHorariosOficiales2doSemestre();
     } catch (error: any) {
       this.logger.warn(`No se pudo verificar la semilla automática en inicio: ${error.message}`);
     }
@@ -188,6 +191,191 @@ export class SemillaServicio implements OnModuleInit {
       }
     } catch (err: any) {
       this.logger.warn(`Aviso al sincronizar mentores y becarios designados: ${err.message}`);
+    }
+  }
+
+  async sincronizarPeriodosOficiales(): Promise<void> {
+    try {
+      const periodos = await this.periodo_repo.find();
+      const por_guardar: PeriodoEvaluacion[] = [];
+
+      for (const p of periodos) {
+        if (esPeriodoSemestreIOculto(p) && p.estado !== EstadoPeriodo.CERRADO) {
+          p.estado = EstadoPeriodo.CERRADO;
+          por_guardar.push(p);
+        }
+      }
+
+      const existe_semestre_ii = periodos.some(
+        (p) =>
+          p.id === 2 ||
+          (p.nombre || '').trim().toLowerCase().includes('semestre ii'),
+      );
+
+      if (!existe_semestre_ii) {
+        por_guardar.push(
+          this.periodo_repo.create({
+            id: 2,
+            nombre: 'Semestre II - 2026',
+            fecha_inicio: new Date('2026-07-01'),
+            fecha_fin: new Date('2026-12-31'),
+            estado: EstadoPeriodo.ABIERTO,
+          }),
+        );
+      }
+
+      if (por_guardar.length > 0) {
+        await this.periodo_repo.save(por_guardar);
+      }
+    } catch (err: any) {
+      this.logger.warn(`Aviso al sincronizar periodos oficiales: ${err.message}`);
+    }
+  }
+
+  private obtenerMapaDiasSemana(): Record<string, number> {
+    return {
+      domingo: 0,
+      dom: 0,
+      lunes: 1,
+      lun: 1,
+      martes: 2,
+      mar: 2,
+      miercoles: 3,
+      miércoles: 3,
+      mie: 3,
+      jueves: 4,
+      jue: 4,
+      viernes: 5,
+      vie: 5,
+      sabado: 6,
+      sábado: 6,
+      sab: 6,
+    };
+  }
+
+  private calcularHorasYTurno(
+    hora_inicio: string,
+    hora_fin: string,
+  ): { horas_diarias: number; turno: string } {
+    const [h_ini, m_ini] = hora_inicio.split(':').map(Number);
+    const [h_fin, m_fin] = hora_fin.split(':').map(Number);
+    const min_ini = (Number.isFinite(h_ini) ? h_ini : 8) * 60 + (Number.isFinite(m_ini) ? m_ini : 0);
+    const min_fin = (Number.isFinite(h_fin) ? h_fin : 12) * 60 + (Number.isFinite(m_fin) ? m_fin : 0);
+    const diff_horas = min_fin > min_ini ? Number(((min_fin - min_ini) / 60).toFixed(2)) : 4.0;
+    const turno = min_ini < 12 * 60 ? 'mañana' : 'tarde';
+    return { horas_diarias: diff_horas, turno };
+  }
+
+  private horariosJsonIguales(
+    actual: Record<string, string> | null | undefined,
+    oficial: Record<string, string>,
+  ): boolean {
+    const obj_actual = actual && typeof actual === 'object' ? actual : {};
+    const claves_a = Object.keys(obj_actual).sort();
+    const claves_o = Object.keys(oficial).sort();
+    if (claves_a.length !== claves_o.length) return false;
+    return claves_a.every((k, i) => k === claves_o[i] && obj_actual[k] === oficial[k]);
+  }
+
+  async sincronizarHorariosOficiales2doSemestre(): Promise<void> {
+    try {
+      const todos_becarios = await this.becario_repo.find();
+      if (!todos_becarios || todos_becarios.length === 0) return;
+
+      const todos_horarios = this.horario_repo ? await this.horario_repo.find() : [];
+      const horarios_por_becario = new Map<number, HorarioApoyo[]>();
+      for (const h of todos_horarios) {
+        const lista = horarios_por_becario.get(h.becario_id) || [];
+        lista.push(h);
+        horarios_por_becario.set(h.becario_id, lista);
+      }
+
+      const mapa_dias = this.obtenerMapaDiasSemana();
+      const becarios_por_guardar: Becario[] = [];
+      const horarios_por_guardar: HorarioApoyo[] = [];
+      const ids_horarios_eliminar: number[] = [];
+
+      for (const becario of todos_becarios) {
+        const ci_limpio = (becario.ci || '').split(/[- ]/)[0].trim();
+        const nombre_norm = (becario.nombre || '').trim().toLowerCase();
+        const b_semilla = BECARIOS_SEMILLA.find(
+          (bs) => bs.ci === ci_limpio || bs.nombre.trim().toLowerCase() === nombre_norm,
+        );
+        if (!b_semilla) continue;
+
+        const horario_oficial = b_semilla.horario_semanal || {};
+        if (!this.horariosJsonIguales(becario.horario_semanal, horario_oficial)) {
+          becario.horario_semanal = { ...horario_oficial };
+          becarios_por_guardar.push(becario);
+        }
+
+        if (!this.horario_repo) continue;
+
+        const deseados = new Map<
+          number,
+          { hora_inicio: string; hora_fin: string; horas_diarias: number; turno: string }
+        >();
+        for (const [clave_dia, rango] of Object.entries(horario_oficial)) {
+          const dia_idx = mapa_dias[clave_dia.toLowerCase()];
+          if (dia_idx !== undefined && typeof rango === 'string' && rango.includes('-')) {
+            const [h_ini, h_fin] = rango.split('-').map((s) => s.trim());
+            const { horas_diarias, turno } = this.calcularHorasYTurno(h_ini, h_fin);
+            deseados.set(dia_idx, { hora_inicio: h_ini, hora_fin: h_fin, horas_diarias, turno });
+          }
+        }
+
+        const existentes = horarios_por_becario.get(becario.id) || [];
+        const vistos_por_dia = new Map<number, HorarioApoyo>();
+        for (const fila of existentes) {
+          if (!deseados.has(fila.dia_semana) || vistos_por_dia.has(fila.dia_semana)) {
+            ids_horarios_eliminar.push(fila.id);
+          } else {
+            vistos_por_dia.set(fila.dia_semana, fila);
+          }
+        }
+
+        for (const [dia_idx, info] of deseados.entries()) {
+          const existente = vistos_por_dia.get(dia_idx);
+          if (!existente) {
+            horarios_por_guardar.push(
+              this.horario_repo.create({
+                becario_id: becario.id,
+                dia_semana: dia_idx,
+                hora_inicio: info.hora_inicio,
+                hora_fin: info.hora_fin,
+                horas_diarias: info.horas_diarias,
+                turno: info.turno,
+                activo: true,
+              }),
+            );
+          } else if (
+            existente.hora_inicio !== info.hora_inicio ||
+            existente.hora_fin !== info.hora_fin ||
+            Math.abs(Number(existente.horas_diarias) - info.horas_diarias) > 0.01 ||
+            existente.turno !== info.turno ||
+            !existente.activo
+          ) {
+            existente.hora_inicio = info.hora_inicio;
+            existente.hora_fin = info.hora_fin;
+            existente.horas_diarias = info.horas_diarias;
+            existente.turno = info.turno;
+            existente.activo = true;
+            horarios_por_guardar.push(existente);
+          }
+        }
+      }
+
+      if (becarios_por_guardar.length > 0) {
+        await this.becario_repo.save(becarios_por_guardar);
+      }
+      if (this.horario_repo && ids_horarios_eliminar.length > 0) {
+        await this.horario_repo.delete(ids_horarios_eliminar);
+      }
+      if (this.horario_repo && horarios_por_guardar.length > 0) {
+        await this.horario_repo.save(horarios_por_guardar);
+      }
+    } catch (err: any) {
+      this.logger.warn(`Aviso al sincronizar horarios oficiales 2do semestre: ${err.message}`);
     }
   }
 
@@ -430,9 +618,8 @@ export class SemillaServicio implements OnModuleInit {
       }
     }
 
-    // 2. Periodos semestrales
+    // 2. Periodos semestrales (únicamente Semestre II - 2026 vigente)
     const periodos_defecto = [
-      { id: 1, nombre: 'Semestre I - 2026', fecha_inicio: new Date('2026-01-01'), fecha_fin: new Date('2026-06-30'), estado: EstadoPeriodo.CERRADO },
       { id: 2, nombre: 'Semestre II - 2026', fecha_inicio: new Date('2026-07-01'), fecha_fin: new Date('2026-12-31'), estado: EstadoPeriodo.ABIERTO },
     ];
     for (const p of periodos_defecto) {
@@ -934,19 +1121,14 @@ export class SemillaServicio implements OnModuleInit {
 
       // Formalización de Horarios de Apoyo con becario_id
       if (this.horario_repo && b_semilla.horario_semanal) {
-        const mapa_dias: Record<string, number> = {
-          domingo: 0, dom: 0,
-          lunes: 1, lun: 1,
-          martes: 2, mar: 2,
-          miercoles: 3, miércoles: 3, mie: 3,
-          jueves: 4, jue: 4,
-          viernes: 5, vie: 5,
-          sabado: 6, sábado: 6, sab: 6,
-        };
+        const mapa_dias = this.obtenerMapaDiasSemana();
+        const dias_deseados = new Set<number>();
         for (const [clave_dia, rango] of Object.entries(b_semilla.horario_semanal)) {
           const dia_idx = mapa_dias[clave_dia.toLowerCase()];
           if (dia_idx !== undefined && typeof rango === 'string' && rango.includes('-')) {
+            dias_deseados.add(dia_idx);
             const [h_ini, h_fin] = rango.split('-').map((s) => s.trim());
+            const { horas_diarias, turno } = this.calcularHorasYTurno(h_ini, h_fin);
             let horario_db = await this.horario_repo.findOne({
               where: { becario_id: becario_guardado.id, dia_semana: dia_idx },
             });
@@ -956,17 +1138,28 @@ export class SemillaServicio implements OnModuleInit {
                 dia_semana: dia_idx,
                 hora_inicio: h_ini,
                 hora_fin: h_fin,
-                horas_diarias: 4.0,
-                turno: 'mañana',
+                horas_diarias,
+                turno,
                 activo: true,
               });
             } else {
               horario_db.hora_inicio = h_ini;
               horario_db.hora_fin = h_fin;
+              horario_db.horas_diarias = horas_diarias;
+              horario_db.turno = turno;
               horario_db.activo = true;
             }
             await this.horario_repo.save(horario_db);
           }
+        }
+        const existentes_becario = await this.horario_repo.find({
+          where: { becario_id: becario_guardado.id },
+        });
+        const ids_obsoletos = existentes_becario
+          .filter((h) => !dias_deseados.has(h.dia_semana))
+          .map((h) => h.id);
+        if (ids_obsoletos.length > 0) {
+          await this.horario_repo.delete(ids_obsoletos);
         }
       }
 

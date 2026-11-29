@@ -18,6 +18,7 @@ export enum TipoEvento {
   SERVICIO_DIACONAL = 'servicio_diaconal',
   REUNION = 'reunion',
   ESCUELA_LIDERES_ESPECIAL = 'escuela_lideres_especial',
+  OTRO = 'otro',
 }
 
 export enum EstadoEvento {
@@ -45,9 +46,9 @@ export class Evento {
   @Column({ type: 'text' })
   descripcion: string;
 
-  @ApiProperty({ enum: TipoEvento, example: TipoEvento.ESCUELA_LIDERES_ESPECIAL, description: 'Clasificación tipológica del evento' })
+  @ApiProperty({ example: TipoEvento.ESCUELA_LIDERES_ESPECIAL, description: 'Clasificación tipológica del evento (estándar o texto libre)' })
   @Column({ name: 'tipo_evento', type: 'varchar', length: 50, default: TipoEvento.REUNION })
-  tipo_evento: TipoEvento;
+  tipo_evento: string;
 
   @ApiProperty({ example: '2026-10-25', description: 'Fecha fijada para el evento' })
   @Column({ type: 'date' })

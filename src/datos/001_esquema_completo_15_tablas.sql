@@ -419,7 +419,6 @@ SELECT setval('modulos_evaluacion_id_seq', (SELECT MAX(id) FROM modulos_evaluaci
 
 -- Periodos de evaluación base
 INSERT INTO periodos_evaluacion (id, nombre, fecha_inicio, fecha_fin, estado) VALUES
-    (1, 'Semestre I - 2026',  '2026-01-01', '2026-06-30', 'cerrado'),
     (2, 'Semestre II - 2026', '2026-07-01', '2026-12-31', 'abierto')
 ON CONFLICT (id) DO UPDATE SET
     nombre = EXCLUDED.nombre,

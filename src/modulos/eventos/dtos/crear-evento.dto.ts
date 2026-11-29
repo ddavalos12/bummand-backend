@@ -7,7 +7,9 @@ import {
   IsOptional,
   Min,
   Max,
+  MaxLength,
 } from 'class-validator';
+import { Transform } from 'class-transformer';
 import { ApiProperty } from '@nestjs/swagger';
 import { TipoEvento, EstadoEvento } from '../entidades/evento.entidad';
 
@@ -22,9 +24,14 @@ export class CrearEventoDto {
   @IsNotEmpty({ message: 'La descripción del evento es obligatoria' })
   descripcion: string;
 
-  @ApiProperty({ enum: TipoEvento, example: TipoEvento.ESCUELA_LIDERES_ESPECIAL, description: 'Tipo de evento institucional' })
-  @IsEnum(TipoEvento, { message: 'Tipo de evento inválido' })
-  tipo_evento: TipoEvento;
+  @ApiProperty({ example: TipoEvento.ESCUELA_LIDERES_ESPECIAL, description: 'Tipo de evento institucional (estándar o texto personalizado)' })
+  @Transform(({ value }) =>
+    typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, 50) : value,
+  )
+  @IsString({ message: 'El tipo de evento debe ser texto' })
+  @IsNotEmpty({ message: 'El tipo de evento es obligatorio' })
+  @MaxLength(50, { message: 'El tipo de evento no puede exceder los 50 caracteres' })
+  tipo_evento: string;
 
   @ApiProperty({ example: '2026-10-25', description: 'Fecha fijada para el evento en formato YYYY-MM-DD' })
   @IsDateString({}, { message: 'La fecha debe tener un formato válido (YYYY-MM-DD)' })

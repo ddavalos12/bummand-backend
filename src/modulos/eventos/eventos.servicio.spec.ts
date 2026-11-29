@@ -1,10 +1,11 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
-import { NotFoundException, ConflictException, BadRequestException } from '@nestjs/common';
+import { NotFoundException, ConflictException, BadRequestException, ValidationPipe } from '@nestjs/common';
 import { EventosServicio } from './eventos.servicio';
 import { Evento, TipoEvento, EstadoEvento } from './entidades/evento.entidad';
 import { AsistenciaEvento, EstadoAsistenciaEvento } from './entidades/asistencia-evento.entidad';
 import { Becario } from '../becarios/entidades/becario.entidad';
+import { CrearEventoDto } from './dtos/crear-evento.dto';
 
 describe('EventosServicio', () => {
   let servicio: EventosServicio;
@@ -68,6 +69,39 @@ describe('EventosServicio', () => {
         }),
       );
       expect(resultado.id).toBe(1);
+    });
+
+    it('debe permitir crear y actualizar eventos con tipo_evento personalizado y normalizado a 50 caracteres', async () => {
+      const dto_personalizado = {
+        titulo: 'Campamento Anual',
+        descripcion: 'Actividad especial fuera de oficina',
+        tipo_evento: '   Campamento   Juvenil   ',
+        fecha: '2026-11-15',
+        hora_inicio: '09:00',
+        hora_fin: '17:00',
+        latitud: -16.500054,
+        longitud: -68.173455,
+        direccion_referencia: 'Casa de Retiro El Alto',
+      };
+
+      const creado = await servicio.crear(dto_personalizado, 3);
+      expect(creado.tipo_evento).toBe('Campamento Juvenil');
+
+      const pipe = new ValidationPipe({ whitelist: true, transform: true });
+      const dto_validado = await pipe.transform(
+        {
+          ...dto_personalizado,
+          tipo_evento: '   Campamento   Juvenil   ',
+        },
+        { type: 'body', metatype: CrearEventoDto },
+      );
+      expect(dto_validado.tipo_evento).toBe('Campamento Juvenil');
+
+      evento_repo.findOne.mockResolvedValue({ ...creado, id: 1 });
+      const actualizado = await servicio.actualizar(1, {
+        tipo_evento: 'Evento institucional extraordinario de extensión comunitaria',
+      });
+      expect(actualizado.tipo_evento.length).toBe(50);
     });
 
     it('debe obtener un evento por ID o lanzar NotFoundException si no existe', async () => {

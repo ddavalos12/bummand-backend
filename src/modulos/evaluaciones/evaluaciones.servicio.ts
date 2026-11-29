@@ -44,6 +44,7 @@ import { CrearCuestionarioDto } from './dtos/crear-cuestionario.dto';
 import { ActualizarCuestionarioDto } from './dtos/actualizar-cuestionario.dto';
 import { CrearPreguntaCuestionarioDto } from './dtos/crear-pregunta-cuestionario.dto';
 import { obtenerFechaHoraBolivia } from '../../utilidades/fecha-bolivia.utilidad';
+import { esPeriodoSemestreIOculto } from '../../utilidades/periodo-evaluacion.utilidad';
 import { ActualizarPreguntaCuestionarioDto } from './dtos/actualizar-pregunta-cuestionario.dto';
 import { SolicitarCodigoTutorDto, VerificarCodigoTutorDto } from './dtos/verificacion-tutor.dto';
 import { GuardarNotasEstudianteDto, SubirDocumentoAcademicoDto } from './dtos/guardar-notas-estudiante.dto';
@@ -231,16 +232,35 @@ export class EvaluacionesServicio {
     return becario_o_usuario_id;
   }
 
+  private async obtenerPeriodoAbiertoVigente(): Promise<PeriodoEvaluacion | null> {
+    if (!this.periodo_repo) return null;
+    if (typeof this.periodo_repo.find === 'function') {
+      const abiertos = await this.periodo_repo.find({
+        where: { estado: EstadoPeriodo.ABIERTO },
+        order: { id: 'DESC' },
+      });
+      const vigente = (abiertos || []).find((p) => !esPeriodoSemestreIOculto(p));
+      if (vigente) return vigente;
+    }
+    if (typeof this.periodo_repo.findOne === 'function') {
+      const abierto = await this.periodo_repo.findOne({ where: { estado: EstadoPeriodo.ABIERTO } });
+      if (abierto && !esPeriodoSemestreIOculto(abierto)) {
+        return abierto;
+      }
+    }
+    return null;
+  }
+
   private async resolverPeriodoIdReal(periodo_id?: number): Promise<number> {
     if (this.periodo_repo?.findOne) {
       if (periodo_id && periodo_id > 0) {
         const encontrado = await this.periodo_repo.findOne({ where: { id: periodo_id } });
-        if (encontrado) return encontrado.id;
+        if (encontrado && !esPeriodoSemestreIOculto(encontrado)) return encontrado.id;
       }
-      const abierto = await this.periodo_repo.findOne({ where: { estado: EstadoPeriodo.ABIERTO } });
+      const abierto = await this.obtenerPeriodoAbiertoVigente();
       if (abierto) return abierto.id;
     }
-    return periodo_id && periodo_id > 0 ? periodo_id : 2;
+    return periodo_id && periodo_id > 0 && periodo_id !== 1 ? periodo_id : 2;
   }
 
   calcularCalificacionPonderadaDirecta(
@@ -446,20 +466,23 @@ export class EvaluacionesServicio {
     };
 
     const resolverPeriodoActivoId = async (): Promise<number> => {
-      let periodo_activo_id = dto.periodo_id || 1;
+      let periodo_activo_id = dto.periodo_id && dto.periodo_id !== 1 ? dto.periodo_id : 2;
       if (this.periodo_repo) {
         try {
-          const p_activo = await this.periodo_repo.findOne({ where: { estado: EstadoPeriodo.ABIERTO } });
+          const p_activo = await this.obtenerPeriodoAbiertoVigente();
           if (p_activo) {
             periodo_activo_id = p_activo.id;
           } else if (typeof this.periodo_repo.find === 'function') {
             const todos_periodos = await this.periodo_repo.find({ order: { id: 'DESC' } });
-            if (todos_periodos && todos_periodos.length > 0) {
-              periodo_activo_id = todos_periodos[0].id;
+            const visibles = (todos_periodos || []).filter((p) => !esPeriodoSemestreIOculto(p));
+            if (visibles.length > 0) {
+              periodo_activo_id = visibles[0].id;
             } else if (typeof this.periodo_repo.create === 'function' && typeof this.periodo_repo.save === 'function') {
               const bo = obtenerFechaHoraBolivia();
-              const es_primer_semestre = bo.mes <= 6;
-              const semestre_defecto = `${es_primer_semestre ? 'I' : 'II'}-${bo.anio}`;
+              const es_primer_semestre = bo.anio !== 2026 && bo.mes <= 6;
+              const semestre_defecto = es_primer_semestre
+                ? `Semestre I - ${bo.anio}`
+                : `Semestre II - ${bo.anio}`;
               const creado = await this.periodo_repo.save(
                 this.periodo_repo.create({
                   nombre: dto.periodo || semestre_defecto,
@@ -769,11 +792,8 @@ export class EvaluacionesServicio {
   }
 
   async obtenerFormularioF03PorBecario(becario_id: number): Promise<EvaluacionPastor> {
-    let periodo_id = 2;
-    if (this.periodo_repo) {
-      const p_activo = await this.periodo_repo.findOne({ where: { estado: EstadoPeriodo.ABIERTO } });
-      if (p_activo) periodo_id = p_activo.id;
-    }
+    const p_activo = await this.obtenerPeriodoAbiertoVigente();
+    const periodo_id = p_activo ? p_activo.id : 2;
 
     let evaluacion = await this.evaluacion_repo.findOne({
       where: { becario_id, modulo_id: 1, periodo_id },
@@ -872,11 +892,8 @@ export class EvaluacionesServicio {
       );
     }
 
-    let periodo_id = 2;
-    if (this.periodo_repo) {
-      const p_activo = await this.periodo_repo.findOne({ where: { estado: EstadoPeriodo.ABIERTO } });
-      if (p_activo) periodo_id = p_activo.id;
-    }
+    const p_activo = await this.obtenerPeriodoAbiertoVigente();
+    const periodo_id = p_activo ? p_activo.id : 2;
 
     const evs_modulo1 = await this.evaluacion_repo.find({
       where: { modulo_id: 1, periodo_id },
@@ -1226,18 +1243,20 @@ export class EvaluacionesServicio {
 
   async listarPeriodos(): Promise<PeriodoEvaluacion[]> {
     const periodos = await this.periodo_repo.find({ order: { id: 'DESC' } });
-    if (periodos.length > 0) {
-      return periodos;
+    const visibles = periodos.filter((p) => !esPeriodoSemestreIOculto(p));
+    if (visibles.length > 0) {
+      return visibles;
     }
 
-    const periodos_iniciales = [
-      { nombre: 'Semestre I · 2026', fecha_inicio: new Date('2026-01-01'), fecha_fin: new Date('2026-06-30'), estado: EstadoPeriodo.CERRADO },
-      { nombre: 'Semestre II · 2026', fecha_inicio: new Date('2026-07-01'), fecha_fin: new Date('2026-12-31'), estado: EstadoPeriodo.ABIERTO },
-    ];
-    for (const p of periodos_iniciales) {
-      await this.periodo_repo.save(this.periodo_repo.create(p));
-    }
-    return this.periodo_repo.find({ order: { id: 'DESC' } });
+    const periodo_vigente = {
+      nombre: 'Semestre II - 2026',
+      fecha_inicio: new Date('2026-07-01'),
+      fecha_fin: new Date('2026-12-31'),
+      estado: EstadoPeriodo.ABIERTO,
+    };
+    await this.periodo_repo.save(this.periodo_repo.create(periodo_vigente));
+    const periodos_actualizados = await this.periodo_repo.find({ order: { id: 'DESC' } });
+    return periodos_actualizados.filter((p) => !esPeriodoSemestreIOculto(p));
   }
 
   async listarEvaluadores(): Promise<Evaluador[]> {
@@ -2695,9 +2714,9 @@ export class EvaluacionesServicio {
       } catch {}
     }
 
-    if (this.periodo_repo?.findOne && this.periodo_repo.save) {
+    if (this.periodo_repo?.save) {
       try {
-        const p_activo = await this.periodo_repo.findOne({ where: { estado: EstadoPeriodo.ABIERTO } });
+        const p_activo = await this.obtenerPeriodoAbiertoVigente();
         if (p_activo) {
           p_activo.peso_academica = p_academica;
           p_activo.peso_liderazgo = p_liderazgo;
@@ -3565,8 +3584,8 @@ export class EvaluacionesServicio {
     }
 
     let periodo_activo_id = periodo_id;
-    if (!periodo_activo_id && this.periodo_repo?.findOne) {
-      const periodo_activo = await this.periodo_repo.findOne({ where: { estado: EstadoPeriodo.ABIERTO } });
+    if (!periodo_activo_id) {
+      const periodo_activo = await this.obtenerPeriodoAbiertoVigente();
       if (periodo_activo) periodo_activo_id = periodo_activo.id;
     }
     if (!periodo_activo_id) periodo_activo_id = 2;
@@ -3710,11 +3729,8 @@ export class EvaluacionesServicio {
       throw new NotFoundException('Expediente de becario no encontrado para este usuario.');
     }
 
-    let periodo_activo_id = 2;
-    if (this.periodo_repo?.findOne) {
-      const periodo_activo = await this.periodo_repo.findOne({ where: { estado: EstadoPeriodo.ABIERTO } });
-      if (periodo_activo) periodo_activo_id = periodo_activo.id;
-    }
+    const periodo_activo_mi_qr = await this.obtenerPeriodoAbiertoVigente();
+    const periodo_activo_id = periodo_activo_mi_qr ? periodo_activo_mi_qr.id : 2;
 
     const evaluacion = await this.evaluacion_repo.findOne({
       where: { becario_id: becario.id, modulo_id: 3, periodo_id: periodo_activo_id },
@@ -3794,8 +3810,8 @@ export class EvaluacionesServicio {
 
   async obtenerEvaluacionModulo3Becario(becario_id: number, periodo_id?: number, usuario?: Usuario) {
     let periodo_activo_id = periodo_id;
-    if (!periodo_activo_id && this.periodo_repo?.findOne) {
-      const periodo_activo = await this.periodo_repo.findOne({ where: { estado: EstadoPeriodo.ABIERTO } });
+    if (!periodo_activo_id) {
+      const periodo_activo = await this.obtenerPeriodoAbiertoVigente();
       if (periodo_activo) periodo_activo_id = periodo_activo.id;
     }
     if (!periodo_activo_id) periodo_activo_id = 2;
@@ -4134,11 +4150,8 @@ export class EvaluacionesServicio {
     let total_sincronizados = 0;
     if (this.becario_repo?.find && this.entrega_tarea_repo?.findOne && this.entrega_tarea_repo.save) {
       try {
-        let periodo_id = 2;
-        if (this.periodo_repo?.findOne) {
-          const p_activo = await this.periodo_repo.findOne({ where: { estado: EstadoPeriodo.ABIERTO } });
-          if (p_activo) periodo_id = p_activo.id;
-        }
+        const p_activo = await this.obtenerPeriodoAbiertoVigente();
+        const periodo_id = p_activo ? p_activo.id : 2;
         const todos_becarios = await this.becario_repo.find();
         for (const b of todos_becarios) {
           let entrega = await this.entrega_tarea_repo.findOne({
@@ -4259,8 +4272,8 @@ export class EvaluacionesServicio {
     }
 
     let periodo_activo_id = periodo_id;
-    if (!periodo_activo_id && this.periodo_repo?.findOne) {
-      const periodo_activo = await this.periodo_repo.findOne({ where: { estado: EstadoPeriodo.ABIERTO } });
+    if (!periodo_activo_id) {
+      const periodo_activo = await this.obtenerPeriodoAbiertoVigente();
       if (periodo_activo) periodo_activo_id = periodo_activo.id;
     }
     if (!periodo_activo_id) periodo_activo_id = 2;
@@ -4431,8 +4444,8 @@ export class EvaluacionesServicio {
     }
 
     let periodo_id = dto.periodo_id;
-    if (!periodo_id && this.periodo_repo?.findOne) {
-      const p_activo = await this.periodo_repo.findOne({ where: { estado: EstadoPeriodo.ABIERTO } });
+    if (!periodo_id) {
+      const p_activo = await this.obtenerPeriodoAbiertoVigente();
       if (p_activo) periodo_id = p_activo.id;
     }
     if (!periodo_id) periodo_id = 2;
@@ -4512,8 +4525,8 @@ export class EvaluacionesServicio {
     );
 
     let periodo_id = dto.periodo_id || 2;
-    if (!dto.periodo_id && this.periodo_repo?.findOne) {
-      const p = await this.periodo_repo.findOne({ where: { estado: EstadoPeriodo.ABIERTO } });
+    if (!dto.periodo_id) {
+      const p = await this.obtenerPeriodoAbiertoVigente();
       if (p) periodo_id = p.id;
     }
 

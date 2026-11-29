@@ -355,7 +355,7 @@ export const BECARIOS_SEMILLA: BecarioSemilla[] = [
     "institucion": "Diaconía FRIF-IFD",
     "supervisor_correo": "angel.ali@bumand.bo",
     "horario_semanal": {
-      "martes": "13:00 - 16:00",
+      "martes": "12:00 - 16:00",
       "viernes": "08:00 - 14:00"
     },
     "modalidad_carrera": "Semestral",
@@ -384,10 +384,7 @@ export const BECARIOS_SEMILLA: BecarioSemilla[] = [
     "clave": "Bumand2026!",
     "institucion": "Diaconía FRIF-IFD",
     "supervisor_correo": "claudia.cabrera@diaconia.bo",
-    "horario_semanal": {
-      "lunes": "08:00 - 16:00",
-      "viernes": "10:00 - 14:00"
-    },
+    "horario_semanal": {},
     "modalidad_carrera": "Semestral",
     "tipo_beca": "650",
     "comentario_academico": "Aprobado",
@@ -476,9 +473,9 @@ export const BECARIOS_SEMILLA: BecarioSemilla[] = [
     "institucion": "Diaconía FRIF-IFD",
     "supervisor_correo": "elsa.quinteros@diaconia.bo",
     "horario_semanal": {
-      "martes": "10:00 - 13:00",
-      "jueves": "10:00 - 13:00",
-      "viernes": "10:00 - 13:00"
+      "martes": "13:00 - 16:00",
+      "miercoles": "13:00 - 16:00",
+      "jueves": "13:00 - 16:00"
     },
     "modalidad_carrera": "Anual",
     "tipo_beca": "250",
@@ -538,9 +535,8 @@ export const BECARIOS_SEMILLA: BecarioSemilla[] = [
     "institucion": "Diaconía FRIF-IFD",
     "supervisor_correo": "ramiro.riera@diaconia.bo",
     "horario_semanal": {
-      "lunes": "08:00 - 12:00",
-      "miercoles": "08:00 - 12:00",
-      "viernes": "08:00 - 14:00"
+      "lunes": "13:40 - 18:00",
+      "miercoles": "10:50 - 15:00"
     },
     "modalidad_carrera": "Semestral",
     "tipo_beca": "650",
@@ -569,8 +565,9 @@ export const BECARIOS_SEMILLA: BecarioSemilla[] = [
     "institucion": "Diaconía FRIF-IFD",
     "supervisor_correo": "hugo.seifert@diaconia.bo",
     "horario_semanal": {
-      "lunes": "08:30 - 16:30",
-      "miercoles": "08:30 - 16:30"
+      "martes": "12:30 - 15:30",
+      "miercoles": "12:30 - 15:30",
+      "jueves": "12:30 - 15:30"
     },
     "modalidad_carrera": "Semestral",
     "tipo_beca": "650",
@@ -599,9 +596,9 @@ export const BECARIOS_SEMILLA: BecarioSemilla[] = [
     "institucion": "Diaconía FRIF-IFD",
     "supervisor_correo": "reynaldo.alavi@diaconia.bo",
     "horario_semanal": {
-      "martes": "08:30 - 12:30",
-      "jueves": "08:30 - 12:30",
-      "viernes": "08:30 - 14:00"
+      "lunes": "14:30 - 17:30",
+      "martes": "11:30 - 16:00",
+      "jueves": "11:30 - 16:00"
     },
     "modalidad_carrera": "Anual",
     "tipo_beca": "650",
@@ -630,9 +627,9 @@ export const BECARIOS_SEMILLA: BecarioSemilla[] = [
     "institucion": "Diaconía FRIF-IFD",
     "supervisor_correo": "elsa.quinteros@diaconia.bo",
     "horario_semanal": {
-      "lunes": "08:00 - 12:00",
-      "miercoles": "08:00 - 12:00",
-      "viernes": "08:00 - 14:00"
+      "lunes": "08:30 - 14:30",
+      "miercoles": "10:00 - 15:00",
+      "viernes": "10:00 - 14:00"
     },
     "modalidad_carrera": "Anual",
     "tipo_beca": "250",
@@ -661,9 +658,8 @@ export const BECARIOS_SEMILLA: BecarioSemilla[] = [
     "institucion": "Diaconía FRIF-IFD",
     "supervisor_correo": "claudia.cabrera@diaconia.bo",
     "horario_semanal": {
-      "lunes": "08:00 - 12:00",
-      "miercoles": "08:00 - 12:00",
-      "viernes": "08:00 - 14:00"
+      "lunes": "09:00 - 13:00",
+      "jueves": "08:00 - 13:00"
     },
     "modalidad_carrera": "Semestral",
     "tipo_beca": "650",
@@ -692,9 +688,8 @@ export const BECARIOS_SEMILLA: BecarioSemilla[] = [
     "institucion": "Diaconía FRIF-IFD",
     "supervisor_correo": "alberto.leon@diaconia.bo",
     "horario_semanal": {
-      "martes": "08:30 - 12:30",
-      "jueves": "08:30 - 12:30",
-      "viernes": "08:30 - 14:00"
+      "miercoles": "12:30 - 17:00",
+      "jueves": "12:30 - 17:00"
     },
     "modalidad_carrera": "Semestral",
     "tipo_beca": "250",
@@ -723,8 +718,8 @@ export const BECARIOS_SEMILLA: BecarioSemilla[] = [
     "institucion": "Diaconía FRIF-IFD",
     "supervisor_correo": "mildrette.rojas@diaconia.bo",
     "horario_semanal": {
-      "lunes": "08:30 - 16:30",
-      "miercoles": "08:30 - 16:30"
+      "lunes": "09:00 - 16:00",
+      "miercoles": "13:30 - 16:00"
     },
     "modalidad_carrera": "Semestral",
     "tipo_beca": "250",
@@ -753,8 +748,10 @@ export const BECARIOS_SEMILLA: BecarioSemilla[] = [
     "institucion": "Diaconía FRIF-IFD",
     "supervisor_correo": "juan.perez@diaconia.bo",
     "horario_semanal": {
-      "lunes": "08:30 - 12:30",
-      "miercoles": "08:30 - 12:30"
+      "lunes": "14:00 - 16:00",
+      "martes": "13:00 - 14:00",
+      "miercoles": "14:00 - 16:00",
+      "jueves": "14:00 - 16:00"
     }
   },
   {
@@ -779,8 +776,10 @@ export const BECARIOS_SEMILLA: BecarioSemilla[] = [
     "institucion": "Diaconía FRIF-IFD",
     "supervisor_correo": "cheryl.zegarra@diaconia.bo",
     "horario_semanal": {
-      "martes": "08:30 - 12:30",
-      "jueves": "08:30 - 12:30"
+      "lunes": "14:00 - 16:00",
+      "martes": "14:00 - 16:00",
+      "miercoles": "14:00 - 16:00",
+      "jueves": "08:00 - 12:00"
     }
   },
   {
@@ -805,8 +804,8 @@ export const BECARIOS_SEMILLA: BecarioSemilla[] = [
     "institucion": "Diaconía FRIF-IFD",
     "supervisor_correo": "claudia.cabrera@diaconia.bo",
     "horario_semanal": {
-      "lunes": "08:00 - 12:00",
-      "miercoles": "08:00 - 12:00"
+      "martes": "08:30 - 14:00",
+      "jueves": "11:30 - 15:30"
     }
   },
   {
@@ -831,8 +830,10 @@ export const BECARIOS_SEMILLA: BecarioSemilla[] = [
     "institucion": "Diaconía FRIF-IFD",
     "supervisor_correo": "cheryl.zegarra@diaconia.bo",
     "horario_semanal": {
-      "martes": "08:30 - 12:30",
-      "jueves": "08:30 - 12:30"
+      "lunes": "08:00 - 11:00",
+      "martes": "08:00 - 10:30",
+      "miercoles": "08:00 - 11:00",
+      "jueves": "08:00 - 10:30"
     }
   },
   {
@@ -857,8 +858,8 @@ export const BECARIOS_SEMILLA: BecarioSemilla[] = [
     "institucion": "Diaconía FRIF-IFD",
     "supervisor_correo": "ricardo.menacho@diaconia.bo",
     "horario_semanal": {
-      "lunes": "08:30 - 12:30",
-      "miercoles": "08:30 - 12:30"
+      "miercoles": "08:00 - 13:00",
+      "jueves": "08:00 - 12:00"
     }
   },
   {
@@ -883,8 +884,10 @@ export const BECARIOS_SEMILLA: BecarioSemilla[] = [
     "institucion": "Diaconía FRIF-IFD",
     "supervisor_correo": "brian.siles@diaconia.bo",
     "horario_semanal": {
-      "martes": "08:00 - 12:00",
-      "jueves": "08:00 - 12:00"
+      "lunes": "13:30 - 16:00",
+      "miercoles": "13:30 - 16:00",
+      "jueves": "13:30 - 16:00",
+      "sabado": "08:30 - 10:00"
     }
   },
   {
@@ -909,8 +912,8 @@ export const BECARIOS_SEMILLA: BecarioSemilla[] = [
     "institucion": "Diaconía FRIF-IFD",
     "supervisor_correo": "alberto.leon@diaconia.bo",
     "horario_semanal": {
-      "lunes": "08:30 - 12:30",
-      "miercoles": "08:30 - 12:30"
+      "lunes": "08:00 - 12:30",
+      "miercoles": "08:00 - 12:30"
     }
   },
   {
@@ -935,8 +938,10 @@ export const BECARIOS_SEMILLA: BecarioSemilla[] = [
     "institucion": "Diaconía FRIF-IFD",
     "supervisor_correo": "samuel.duran@diaconia.bo",
     "horario_semanal": {
-      "martes": "08:30 - 12:30",
-      "jueves": "08:30 - 12:30"
+      "lunes": "08:00 - 13:00",
+      "martes": "08:00 - 13:00",
+      "miercoles": "08:00 - 13:00",
+      "jueves": "08:00 - 13:00"
     }
   },
   {
@@ -961,8 +966,9 @@ export const BECARIOS_SEMILLA: BecarioSemilla[] = [
     "institucion": "Diaconía FRIF-IFD",
     "supervisor_correo": "reynaldo.alavi@diaconia.bo",
     "horario_semanal": {
-      "lunes": "08:30 - 12:30",
-      "miercoles": "08:30 - 12:30"
+      "lunes": "08:00 - 10:00",
+      "miercoles": "08:00 - 10:00",
+      "viernes": "08:00 - 13:00"
     }
   }
 ];

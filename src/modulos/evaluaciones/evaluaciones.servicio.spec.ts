@@ -1076,5 +1076,32 @@ describe('EvaluacionesServicio', () => {
         ),
       ).rejects.toThrow(ConflictException);
     });
+
+    it('debe excluir Semestre I - 2026 en listarPeriodos y mantener únicamente Semestre II - 2026 vigente', async () => {
+      periodo_repo.find.mockResolvedValue([
+        { id: 2, nombre: 'Semestre II - 2026', estado: EstadoPeriodo.ABIERTO },
+        { id: 1, nombre: 'Semestre I - 2026', estado: EstadoPeriodo.CERRADO },
+      ]);
+
+      const periodos = await servicio.listarPeriodos();
+      expect(periodos).toHaveLength(1);
+      expect(periodos[0].id).toBe(2);
+      expect(periodos[0].nombre).toBe('Semestre II - 2026');
+    });
+
+    it('debe sembrar únicamente Semestre II - 2026 cuando la tabla de periodos está vacía', async () => {
+      periodo_repo.find
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([
+          { id: 2, nombre: 'Semestre II - 2026', estado: EstadoPeriodo.ABIERTO },
+        ]);
+
+      const periodos = await servicio.listarPeriodos();
+      expect(periodo_repo.save).toHaveBeenCalledTimes(1);
+      expect(periodo_repo.save).toHaveBeenCalledWith(
+        expect.objectContaining({ nombre: 'Semestre II - 2026', estado: EstadoPeriodo.ABIERTO }),
+      );
+      expect(periodos).toHaveLength(1);
+    });
   });
 });

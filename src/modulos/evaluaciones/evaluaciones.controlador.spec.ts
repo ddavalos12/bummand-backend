@@ -65,7 +65,7 @@ describe('EvaluacionesControlador', () => {
     const resultado = await controller.obtenerConsolidadoSemestral('II-2025');
     expect(resultado.periodo).toBe('II-2025');
     expect(resultado.total_becarios).toBe(21);
-    expect(servicio_mock.obtenerConsolidadoSemestral).toHaveBeenCalledWith('II-2025');
+    expect(servicio_mock.obtenerConsolidadoSemestral).toHaveBeenCalledWith('II-2025', undefined, undefined);
   });
 
   it('debe procesar el formulario receptor mentor QR', async () => {

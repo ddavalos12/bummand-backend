@@ -246,6 +246,50 @@ describe('PasajesServicio', () => {
       expect(recorrido_repo.save).toHaveBeenCalled();
     });
 
+    it('debe permitir registrar recorrido con solo 2 puntos GPS (origen/destino), detalle_tramos_json de 2 puntos y calles_declaradas opcional', async () => {
+      solicitud_repo.findOne.mockResolvedValue({
+        id: 1,
+        becario_id: 5,
+        estado: EstadoSolicitud.BORRADOR,
+        monto_total: 0,
+        monto_devolucion: 0,
+      });
+      recorrido_repo.find.mockResolvedValue([{ tarifa: 2.5, tipo_actividad: 'practicas' }]);
+
+      const detalle_dos_puntos = JSON.stringify({
+        paradas: [
+          { orden: 1, nombre: 'Ceja', lat: -16.5052, lng: -68.1632 },
+          { orden: 2, nombre: 'Oficina Central', lat: -16.500054, lng: -68.173455 },
+        ],
+      });
+
+      await servicio.agregarRecorrido({
+        becario_id: 5,
+        fecha: '2026-11-10',
+        tramo: Tramo.IDA,
+        origen: 'Ceja',
+        destino: 'Oficina Central',
+        tarifa: 2.5,
+        lat_origen: -16.5052,
+        lng_origen: -68.1632,
+        lat_destino: -16.500054,
+        lng_destino: -68.173455,
+        calles_declaradas: '   ',
+        detalle_tramos_json: detalle_dos_puntos,
+      });
+
+      expect(recorrido_repo.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          lat_origen: -16.5052,
+          lng_origen: -68.1632,
+          lat_destino: -16.500054,
+          lng_destino: -68.173455,
+          calles_declaradas: null,
+          detalle_tramos_json: detalle_dos_puntos,
+        }),
+      );
+    });
+
     it('debe permitir agregar múltiples recorridos con agregarRecorridos', async () => {
       solicitud_repo.findOne.mockResolvedValue({
         id: 1,

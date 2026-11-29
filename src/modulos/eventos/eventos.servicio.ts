@@ -30,9 +30,21 @@ export class EventosServicio {
     private readonly tiempoRealGateway?: TiempoRealGateway,
   ) {}
 
+  private normalizarTipoEvento(tipo_evento?: string): string {
+    const limpio = String(tipo_evento ?? '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!limpio) {
+      throw new BadRequestException('El tipo de evento es obligatorio');
+    }
+    return limpio.slice(0, 50);
+  }
+
   async crear(dto: CrearEventoDto, creador_id?: number): Promise<Evento> {
+    const tipo_normalizado = this.normalizarTipoEvento(dto.tipo_evento);
     const nuevo_evento = this.evento_repo.create({
       ...dto,
+      tipo_evento: tipo_normalizado,
       creador_id: creador_id || undefined,
       radio_tolerancia_m: dto.radio_tolerancia_m || 100,
       estado: dto.estado || EstadoEvento.PROGRAMADO,
@@ -44,7 +56,11 @@ export class EventosServicio {
 
   async actualizar(id: number, dto: ActualizarEventoDto): Promise<Evento> {
     const evento = await this.obtenerPorId(id);
-    Object.assign(evento, dto);
+    const datos_actualizados: ActualizarEventoDto = { ...dto };
+    if (dto.tipo_evento !== undefined) {
+      datos_actualizados.tipo_evento = this.normalizarTipoEvento(dto.tipo_evento);
+    }
+    Object.assign(evento, datos_actualizados);
     const guardado = await this.evento_repo.save(evento);
     this.tiempoRealGateway?.notificarEvento({ accion: 'actualizar', evento: guardado });
     return guardado;
