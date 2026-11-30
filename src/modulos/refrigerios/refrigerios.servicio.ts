@@ -252,15 +252,28 @@ export class RefrigeriosServicio implements OnModuleInit {
   }
 
   async crear(dto: CrearRefrigerioDto): Promise<Refrigerio> {
-    const raciones = Number(dto.cantidad_raciones || 23);
-    let unitario = dto.costo_unitario_bs !== undefined ? Number(dto.costo_unitario_bs) : 0;
-    let total = dto.costo_total_bs !== undefined ? Number(dto.costo_total_bs) : 0;
+    const conteo_becarios =
+      dto.cantidad_raciones === undefined && typeof this.becario_repo?.count === 'function'
+        ? await this.becario_repo.count().catch(() => 0)
+        : 0;
+    const raciones =
+      dto.cantidad_raciones !== undefined && Number(dto.cantidad_raciones) > 0
+        ? Number(dto.cantidad_raciones)
+        : conteo_becarios > 0
+          ? conteo_becarios
+          : 23;
+    let unitario =
+      dto.costo_unitario_bs !== undefined && Number(dto.costo_unitario_bs) > 0
+        ? Number(dto.costo_unitario_bs)
+        : COSTO_RACION_POR_PERSONA_BS;
+    let total =
+      dto.costo_total_bs !== undefined && Number(dto.costo_total_bs) > 0
+        ? Number(dto.costo_total_bs)
+        : 0;
 
-    if (total > 0 && raciones > 0 && (!unitario || unitario === 0)) {
+    if (total > 0 && raciones > 0 && (dto.costo_unitario_bs === undefined || Number(dto.costo_unitario_bs) <= 0)) {
       unitario = Number((total / raciones).toFixed(2));
-    } else if (unitario > 0 && raciones > 0 && (!total || total === 0)) {
-      total = Number((raciones * unitario).toFixed(2));
-    } else if (total === 0 && unitario > 0) {
+    } else if (total === 0 && raciones > 0) {
       total = Number((raciones * unitario).toFixed(2));
     }
 
@@ -595,11 +608,28 @@ export class RefrigeriosServicio implements OnModuleInit {
     }
     refrigerio.modalidad_preparacion = dto.modalidad_preparacion || refrigerio.modalidad_preparacion || 'general';
     refrigerio.detalle_ingredientes = dto.detalle_ingredientes || null;
-    refrigerio.costo_total_bs = Number(dto.costo_total_bs);
 
-    if (dto.cantidad_raciones) {
+    if (dto.cantidad_raciones && Number(dto.cantidad_raciones) > 0) {
       refrigerio.cantidad_raciones = Number(dto.cantidad_raciones);
+    } else if (!refrigerio.cantidad_raciones || refrigerio.cantidad_raciones <= 0) {
+      const conteo_becarios =
+        typeof this.becario_repo?.count === 'function'
+          ? await this.becario_repo.count().catch(() => 0)
+          : 0;
+      refrigerio.cantidad_raciones = conteo_becarios > 0 ? conteo_becarios : 23;
     }
+
+    const total_ingredientes = Array.isArray(dto.detalle_ingredientes)
+      ? dto.detalle_ingredientes.reduce((acc, item) => acc + (Number(item?.costo_bs) || 0), 0)
+      : 0;
+    const total_ingresado = dto.costo_total_bs !== undefined ? Number(dto.costo_total_bs) : 0;
+
+    refrigerio.costo_total_bs =
+      total_ingresado > 0
+        ? total_ingresado
+        : total_ingredientes > 0
+          ? Number(total_ingredientes.toFixed(2))
+          : Number((refrigerio.cantidad_raciones * COSTO_RACION_POR_PERSONA_BS).toFixed(2));
 
     if (refrigerio.cantidad_raciones > 0) {
       refrigerio.costo_unitario_bs = Number(

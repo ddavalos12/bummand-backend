@@ -107,6 +107,9 @@ export class Becario {
   @Column({ name: 'modalidad_carrera', type: 'varchar', length: 50, nullable: true })
   modalidad_carrera: string | null;
 
+  @Column({ name: 'cantidad_materias', type: 'varchar', length: 80, nullable: true })
+  cantidad_materias: string | null;
+
   @Column({ name: 'tipo_beca', type: 'varchar', length: 50, nullable: true })
   tipo_beca: string | null;
 

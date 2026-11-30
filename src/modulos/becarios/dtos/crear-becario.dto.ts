@@ -193,6 +193,26 @@ export class CrearBecarioDto {
   ceti?: number;
 
   @ApiPropertyOptional({
+    example: 'Semestral',
+    description: 'Régimen o modalidad académica de la carrera (Semestral, Anual, N/C)',
+    maxLength: 50,
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(50)
+  modalidad_carrera?: string;
+
+  @ApiPropertyOptional({
+    example: '7',
+    description: 'Cantidad de materias declaradas o estado de registro académico',
+    maxLength: 80,
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  cantidad_materias?: string;
+
+  @ApiPropertyOptional({
     example: { lun: '08:00-12:00', mar: '', mie: '08:00-12:00', jue: '', vie: '08:00-14:00', sab: '', dom: '' },
     description: 'Matriz semanal de horarios asignados de prácticas (Lunes a Domingo)',
   })

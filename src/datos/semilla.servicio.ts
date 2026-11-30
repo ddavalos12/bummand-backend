@@ -304,8 +304,22 @@ export class SemillaServicio implements OnModuleInit {
         if (!b_semilla) continue;
 
         const horario_oficial = b_semilla.horario_semanal || {};
+        let cambio_becario = false;
         if (!this.horariosJsonIguales(becario.horario_semanal, horario_oficial)) {
           becario.horario_semanal = { ...horario_oficial };
+          cambio_becario = true;
+        }
+        const modalidad_oficial = b_semilla.modalidad_carrera ?? null;
+        if (modalidad_oficial !== null && becario.modalidad_carrera !== modalidad_oficial) {
+          becario.modalidad_carrera = modalidad_oficial;
+          cambio_becario = true;
+        }
+        const materias_oficial = b_semilla.cantidad_materias ?? null;
+        if (becario.cantidad_materias !== materias_oficial) {
+          becario.cantidad_materias = materias_oficial;
+          cambio_becario = true;
+        }
+        if (cambio_becario) {
           becarios_por_guardar.push(becario);
         }
 
@@ -388,6 +402,8 @@ export class SemillaServicio implements OnModuleInit {
       await this.dataSource.query(`
         ALTER TABLE "becarios" ADD COLUMN IF NOT EXISTS "modalidad_pasajes" VARCHAR(30) DEFAULT 'ida_y_vuelta';
         ALTER TABLE "becarios" ADD COLUMN IF NOT EXISTS "configuracion_pasajes_actividades" JSONB;
+        ALTER TABLE "becarios" ADD COLUMN IF NOT EXISTS "modalidad_carrera" VARCHAR(50);
+        ALTER TABLE "becarios" ADD COLUMN IF NOT EXISTS "cantidad_materias" VARCHAR(80);
       `);
       try {
         await this.dataSource.query(`ALTER TABLE "becarios" ALTER COLUMN "usuario_id" DROP NOT NULL;`);
@@ -1104,6 +1120,7 @@ export class SemillaServicio implements OnModuleInit {
         datos_validados: true,
         fecha_ultima_confirmacion: new Date('2026-01-15'),
         modalidad_carrera: b_semilla.modalidad_carrera || null,
+        cantidad_materias: b_semilla.cantidad_materias ?? null,
         tipo_beca: b_semilla.tipo_beca || null,
         comentario_academico: b_semilla.comentario_academico || null,
         comentario_iglesia: b_semilla.comentario_iglesia || null,

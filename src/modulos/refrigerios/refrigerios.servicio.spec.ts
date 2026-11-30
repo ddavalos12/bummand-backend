@@ -25,6 +25,7 @@ describe('RefrigeriosServicio', () => {
 
     becario_repo = {
       findOne: jest.fn(),
+      count: jest.fn().mockResolvedValue(23),
       find: jest.fn().mockResolvedValue([
         { id: 1, nombre: 'Nilda Churata', usuario_id: 11, usuario: { id: 11, nombre: 'Nilda Churata' } },
         { id: 2, nombre: 'Joel Mamani', usuario_id: 12, usuario: { id: 12, nombre: 'Joel Mamani' } },
@@ -73,6 +74,21 @@ describe('RefrigeriosServicio', () => {
           costo_total_bs: 260.0,
         }),
       );
+      expect(refrigerio_repo.save).toHaveBeenCalled();
+    });
+
+    it('debe calcular raciones y monto automáticamente sin entrada manual usando becarios activos y Bs 5.00', async () => {
+      becario_repo.count.mockResolvedValueOnce(23);
+
+      const resultado = await servicio.crear({
+        fecha: '2026-11-27',
+        descripcion: 'Escuela de Líderes - Viernes Formativo',
+      });
+
+      expect(resultado.cantidad_raciones).toBe(23);
+      expect(resultado.costo_unitario_bs).toBe(5.0);
+      expect(resultado.costo_total_bs).toBe(115.0);
+      expect(resultado.presupuesto_referencial_bs).toBe(115.0);
       expect(refrigerio_repo.save).toHaveBeenCalled();
     });
   });

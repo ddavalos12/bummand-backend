@@ -133,6 +133,7 @@ CREATE TABLE IF NOT EXISTS becarios (
     modalidad_pasajes   VARCHAR(30)     DEFAULT 'ida_y_vuelta',
     configuracion_pasajes_actividades JSONB,
     modalidad_carrera   VARCHAR(50),
+    cantidad_materias   VARCHAR(80),
     tipo_beca           VARCHAR(50),
     comentario_academico TEXT,
     comentario_iglesia   TEXT

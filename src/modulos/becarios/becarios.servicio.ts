@@ -105,6 +105,8 @@ export class BecariosServicio {
       direccion: dto.direccion || null,
       ciudad: dto.ciudad || null,
       ceti: dto.ceti || null,
+      modalidad_carrera: dto.modalidad_carrera || null,
+      cantidad_materias: dto.cantidad_materias || null,
       carrera: dto.carrera,
       universidad: dto.universidad,
       institucion: dto.institucion || null,
@@ -316,6 +318,8 @@ export class BecariosServicio {
     if (dto.direccion !== undefined) becario.direccion = dto.direccion || null;
     if (dto.ciudad !== undefined) becario.ciudad = dto.ciudad || null;
     if (dto.ceti !== undefined) becario.ceti = dto.ceti || null;
+    if (dto.modalidad_carrera !== undefined) becario.modalidad_carrera = dto.modalidad_carrera || null;
+    if (dto.cantidad_materias !== undefined) becario.cantidad_materias = dto.cantidad_materias || null;
     if (dto.horario_semanal !== undefined) becario.horario_semanal = dto.horario_semanal || null;
     if (dto.url_carnet !== undefined) becario.url_carnet = dto.url_carnet || null;
     if (dto.url_kardex !== undefined) becario.url_kardex = dto.url_kardex || null;

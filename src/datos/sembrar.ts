@@ -47,6 +47,11 @@ async function bootstrap() {
     await semilla.sembrarCatalogos();
     await semilla.sembrarBecarios();
     console.log('>>> Usuarios (admins y mentores) y nómina de becarios (sin usuarios becarios ni datos operativos) sembrados con éxito.');
+  } else if (args.includes('--horarios')) {
+    console.log('>>> Sincronizando horarios oficiales, régimen y materias del 2do Semestre 2026...');
+    await semilla.asegurarEsquemaBase();
+    await semilla.sincronizarHorariosOficiales2doSemestre();
+    console.log('>>> Sincronización de horarios oficiales completada con éxito.');
   } else {
     console.log('>>> Ejecutando siembra completa institucional de BUMAND...');
     await semilla.ejecutarSemilla();

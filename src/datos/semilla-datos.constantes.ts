@@ -43,6 +43,7 @@ export interface BecarioSemilla {
   horario_semanal?: Record<string, string>;
   iglesia_nombre?: string;
   modalidad_carrera?: string;
+  cantidad_materias?: string | null;
   tipo_beca?: string;
   comentario_academico?: string;
   comentario_iglesia?: string;
@@ -359,6 +360,7 @@ export const BECARIOS_SEMILLA: BecarioSemilla[] = [
       "viernes": "08:00 - 14:00"
     },
     "modalidad_carrera": "Semestral",
+    "cantidad_materias": "4",
     "tipo_beca": "650",
     "comentario_academico": "Aprobado",
     "comentario_iglesia": "Comentarios Positivos."
@@ -415,7 +417,8 @@ export const BECARIOS_SEMILLA: BecarioSemilla[] = [
       "martes": "08:00 - 13:00",
       "jueves": "08:00 - 13:00"
     },
-    "modalidad_carrera": "Semestral",
+    "modalidad_carrera": "N/C",
+    "cantidad_materias": "No corresponde",
     "tipo_beca": "650",
     "comentario_academico": "Aprobado",
     "comentario_iglesia": "Comentarios Positivos"
@@ -570,6 +573,7 @@ export const BECARIOS_SEMILLA: BecarioSemilla[] = [
       "jueves": "12:30 - 15:30"
     },
     "modalidad_carrera": "Semestral",
+    "cantidad_materias": "Aún falta la fecha",
     "tipo_beca": "650",
     "comentario_academico": "reprobo 2 materias",
     "comentario_iglesia": "Comentarios Positivos"
@@ -601,6 +605,7 @@ export const BECARIOS_SEMILLA: BecarioSemilla[] = [
       "jueves": "11:30 - 16:00"
     },
     "modalidad_carrera": "Anual",
+    "cantidad_materias": "8",
     "tipo_beca": "650",
     "comentario_academico": "Aprobado",
     "comentario_iglesia": "No ocupa algun cargo, no desarrolla nuevos lideres"
@@ -632,6 +637,7 @@ export const BECARIOS_SEMILLA: BecarioSemilla[] = [
       "viernes": "10:00 - 14:00"
     },
     "modalidad_carrera": "Anual",
+    "cantidad_materias": "Aún falta la fecha",
     "tipo_beca": "250",
     "comentario_academico": "Aprobado",
     "comentario_iglesia": "no puede administrar bien su tiempo, no desarrolla nuevos líderes"
@@ -662,6 +668,7 @@ export const BECARIOS_SEMILLA: BecarioSemilla[] = [
       "jueves": "08:00 - 13:00"
     },
     "modalidad_carrera": "Semestral",
+    "cantidad_materias": "Aún falta la fecha",
     "tipo_beca": "650",
     "comentario_academico": "reprobo 1 materia",
     "comentario_iglesia": "Necesita ser guiada en el desarrollo de sus dones"
@@ -692,6 +699,7 @@ export const BECARIOS_SEMILLA: BecarioSemilla[] = [
       "jueves": "12:30 - 17:00"
     },
     "modalidad_carrera": "Semestral",
+    "cantidad_materias": "7",
     "tipo_beca": "250",
     "comentario_academico": "Aprobado",
     "comentario_iglesia": "Introvertido y reservado"
@@ -722,6 +730,7 @@ export const BECARIOS_SEMILLA: BecarioSemilla[] = [
       "miercoles": "13:30 - 16:00"
     },
     "modalidad_carrera": "Semestral",
+    "cantidad_materias": "4",
     "tipo_beca": "250",
     "comentario_academico": "Aprobado",
     "comentario_iglesia": "le falta conocer a los hermanos mayores, y ha llegado de manera impuntual a las clases que imparte."
@@ -752,7 +761,9 @@ export const BECARIOS_SEMILLA: BecarioSemilla[] = [
       "martes": "13:00 - 14:00",
       "miercoles": "14:00 - 16:00",
       "jueves": "14:00 - 16:00"
-    }
+    },
+    "modalidad_carrera": "Anual",
+    "cantidad_materias": "7"
   },
   {
     "ci": "13088041",
@@ -780,7 +791,9 @@ export const BECARIOS_SEMILLA: BecarioSemilla[] = [
       "martes": "14:00 - 16:00",
       "miercoles": "14:00 - 16:00",
       "jueves": "08:00 - 12:00"
-    }
+    },
+    "modalidad_carrera": "Semestral",
+    "cantidad_materias": "6"
   },
   {
     "ci": "13603536",
@@ -806,7 +819,9 @@ export const BECARIOS_SEMILLA: BecarioSemilla[] = [
     "horario_semanal": {
       "martes": "08:30 - 14:00",
       "jueves": "11:30 - 15:30"
-    }
+    },
+    "modalidad_carrera": "Semestral",
+    "cantidad_materias": "7"
   },
   {
     "ci": "13693151",
@@ -834,7 +849,9 @@ export const BECARIOS_SEMILLA: BecarioSemilla[] = [
       "martes": "08:00 - 10:30",
       "miercoles": "08:00 - 11:00",
       "jueves": "08:00 - 10:30"
-    }
+    },
+    "modalidad_carrera": "Semestral",
+    "cantidad_materias": "7"
   },
   {
     "ci": "14155448",
@@ -860,7 +877,9 @@ export const BECARIOS_SEMILLA: BecarioSemilla[] = [
     "horario_semanal": {
       "miercoles": "08:00 - 13:00",
       "jueves": "08:00 - 12:00"
-    }
+    },
+    "modalidad_carrera": "Semestral",
+    "cantidad_materias": "5"
   },
   {
     "ci": "12604724",
@@ -888,7 +907,9 @@ export const BECARIOS_SEMILLA: BecarioSemilla[] = [
       "miercoles": "13:30 - 16:00",
       "jueves": "13:30 - 16:00",
       "sabado": "08:30 - 10:00"
-    }
+    },
+    "modalidad_carrera": "Anual",
+    "cantidad_materias": "8"
   },
   {
     "ci": "9208456",
@@ -914,7 +935,9 @@ export const BECARIOS_SEMILLA: BecarioSemilla[] = [
     "horario_semanal": {
       "lunes": "08:00 - 12:30",
       "miercoles": "08:00 - 12:30"
-    }
+    },
+    "modalidad_carrera": "Semestral",
+    "cantidad_materias": "4"
   },
   {
     "ci": "13627440",
@@ -942,7 +965,9 @@ export const BECARIOS_SEMILLA: BecarioSemilla[] = [
       "martes": "08:00 - 13:00",
       "miercoles": "08:00 - 13:00",
       "jueves": "08:00 - 13:00"
-    }
+    },
+    "modalidad_carrera": "Semestral",
+    "cantidad_materias": "4"
   },
   {
     "ci": "8411610",
@@ -969,7 +994,9 @@ export const BECARIOS_SEMILLA: BecarioSemilla[] = [
       "lunes": "08:00 - 10:00",
       "miercoles": "08:00 - 10:00",
       "viernes": "08:00 - 13:00"
-    }
+    },
+    "modalidad_carrera": "Semestral",
+    "cantidad_materias": "6"
   }
 ];
 
