@@ -46,14 +46,16 @@ export class DashboardControlador {
   })
   @ApiQuery({ name: 'supervisor_id', required: false, description: 'ID del supervisor para filtrar métricas', type: Number })
   @ApiQuery({ name: 'fecha', required: false, description: 'Fecha de referencia dentro de la semana objetivo (YYYY-MM-DD)', type: String })
+  @ApiQuery({ name: 'tipo', required: false, description: 'Tipo de actividad opcional (practicas, escuela_lideres, acciones_servicio)', type: String })
   @ApiResponse({ status: 200, description: 'Seguimiento semanal consolidado.' })
   obtenerSeguimientoSemanal(
     @Query('supervisor_id') supervisor_id?: number,
     @Query('fecha') fecha?: string,
+    @Query('tipo') tipo?: string,
     @UsuarioActual() usuario?: Usuario,
   ): Promise<SeguimientoSemanal> {
     const id_filtro = supervisor_id ?? (esRolMentor(usuario?.rol) ? usuario?.id : undefined);
-    return this.dashboard_servicio.obtenerSeguimientoSemanal(id_filtro, fecha, usuario);
+    return this.dashboard_servicio.obtenerSeguimientoSemanal(id_filtro, fecha, usuario, tipo);
   }
 
   @Roles(Rol.ADMINISTRADOR, Rol.SUPERVISOR, Rol.BECARIO)

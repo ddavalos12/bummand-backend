@@ -91,6 +91,21 @@ describe('RefrigeriosServicio', () => {
       expect(resultado.presupuesto_referencial_bs).toBe(115.0);
       expect(refrigerio_repo.save).toHaveBeenCalled();
     });
+
+    it('debe recalcular costo_unitario_bs con precisión decimal a partir de cantidad_raciones y costo_total_bs real (ej. 79.5 / 27 = 2.94)', async () => {
+      const resultado = await servicio.crear({
+        fecha: '2026-11-27',
+        descripcion: 'Escuela de Líderes (Viernes Formativo)',
+        cantidad_raciones: 27,
+        costo_total_bs: 79.5,
+      });
+
+      expect(resultado.cantidad_raciones).toBe(27);
+      expect(resultado.costo_total_bs).toBe(79.5);
+      expect(resultado.costo_unitario_bs).toBe(2.94);
+      expect(resultado.presupuesto_referencial_bs).toBe(135.0);
+      expect(refrigerio_repo.save).toHaveBeenCalled();
+    });
   });
 
   describe('Rendición y Estados del Refrigerio (TAREA-15)', () => {

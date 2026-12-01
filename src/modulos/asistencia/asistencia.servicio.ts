@@ -31,12 +31,15 @@ import {
 } from '../../utilidades/filtro-mentor.utilidad';
 import {
   calcularSegundosEntreHoras,
+  extraerHoraInicioHorario,
   formatearSegundosAHhmmss,
   obtenerFechaHoraBolivia,
+  obtenerHorarioDelDiaSemana,
   obtenerNombrePeriodoDesdeIso,
   obtenerPeriodoActualBolivia,
   obtenerPeriodoCorteDesdeFechaIso,
   obtenerRangoMesBolivia,
+  parsearMinutosDesdeHora,
 } from '../../utilidades/fecha-bolivia.utilidad';
 
 const MARGEN_GPS_MAXIMO_M = 10;
@@ -168,32 +171,6 @@ export class AsistenciaServicio {
     private readonly tiempoRealGateway?: TiempoRealGateway,
   ) {}
 
-  private obtenerHorarioDelDia(
-    horario_semanal: Record<string, string> | null | undefined,
-    dia_semana: number,
-  ): string | null {
-    if (!horario_semanal || typeof horario_semanal !== 'object') {
-      return null;
-    }
-    const claves_posibles: Record<number, string[]> = {
-      0: ['dom', 'domingo'],
-      1: ['lun', 'lunes'],
-      2: ['mar', 'martes'],
-      3: ['mie', 'miercoles', 'miércoles'],
-      4: ['jue', 'jueves'],
-      5: ['vie', 'viernes'],
-      6: ['sab', 'sabado', 'sábado'],
-    };
-    const claves = claves_posibles[dia_semana] || [];
-    for (const c of claves) {
-      const v = horario_semanal[c] || horario_semanal[c.toUpperCase()];
-      if (typeof v === 'string' && v.trim() !== '' && v.trim() !== '—' && v.trim() !== '-') {
-        return v.trim();
-      }
-    }
-    return null;
-  }
-
   private verificarPuntualidad(
     tipo: TipoAsistencia,
     becario: Becario,
@@ -225,7 +202,7 @@ export class AsistenciaServicio {
     }
 
     if (tipo === TipoAsistencia.PRACTICAS) {
-      const horario_dia = this.obtenerHorarioDelDia(becario.horario_semanal, bo.dia_semana);
+      const horario_dia = obtenerHorarioDelDiaSemana(becario.horario_semanal, bo.dia_semana);
 
       if (!horario_dia) {
         return {
@@ -236,12 +213,33 @@ export class AsistenciaServicio {
         };
       }
 
-      const hora_inicio = horario_dia.split('-')[0].trim();
+      const hora_inicio = extraerHoraInicioHorario(horario_dia) || horario_dia.split('-')[0].trim();
+      const minutos_limite = parsearMinutosDesdeHora(hora_inicio);
+      if (minutos_limite === null) {
+        return {
+          dentro: true,
+          minutos_retraso: 0,
+          hora_prevista: hora_inicio || null,
+          advertencia: `✓ Ingreso puntual — dentro del horario (${hora_inicio})`,
+        };
+      }
+
+      const minutos_totales = bo.horas * 60 + bo.minutos;
+      if (minutos_totales > minutos_limite) {
+        const diff_minutos = minutos_totales - minutos_limite;
+        return {
+          dentro: false,
+          minutos_retraso: diff_minutos,
+          hora_prevista: hora_inicio,
+          advertencia: `⚠ Ingreso registrado con retraso de ${diff_minutos} min (hora prevista ${hora_inicio})`,
+        };
+      }
+
       return {
         dentro: true,
         minutos_retraso: 0,
-        hora_prevista: hora_inicio || null,
-        advertencia: `✓ Ingreso puntual — dentro del horario flexible (${hora_inicio} · meta ${META_HORAS_SEMANAL}h/sem)`,
+        hora_prevista: hora_inicio,
+        advertencia: `✓ Ingreso puntual — dentro del horario (${hora_inicio})`,
       };
     }
 

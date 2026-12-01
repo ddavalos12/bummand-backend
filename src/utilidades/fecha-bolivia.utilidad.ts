@@ -199,3 +199,60 @@ export function formatearHorasDecimalAHhmmss(horas?: number | null): string {
   }
   return formatearSegundosAHhmmss(Math.round(Number(horas) * 3600));
 }
+
+export function parsearMinutosDesdeHora(hora?: string | null): number | null {
+  if (!hora) return null;
+  const match = String(hora).trim().match(/^(\d{1,2}):(\d{2})(?::\d{2})?/);
+  if (!match) return null;
+  const hh = Number(match[1]);
+  const mm = Number(match[2]);
+  if (Number.isNaN(hh) || Number.isNaN(mm) || hh < 0 || hh > 23 || mm < 0 || mm > 59) {
+    return null;
+  }
+  return hh * 60 + mm;
+}
+
+export function extraerHoraInicioHorario(horario?: string | null): string | null {
+  if (!horario) return null;
+  const match = String(horario).trim().match(/^(\d{1,2}):(\d{2})/);
+  if (!match) return null;
+  const hh = Number(match[1]);
+  const mm = Number(match[2]);
+  if (Number.isNaN(hh) || Number.isNaN(mm) || hh < 0 || hh > 23 || mm < 0 || mm > 59) {
+    return null;
+  }
+  return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+}
+
+export function obtenerHorarioDelDiaSemana(
+  horario_semanal: Record<string, string> | null | undefined,
+  dia_semana: number,
+): string | null {
+  if (!horario_semanal || typeof horario_semanal !== 'object') {
+    return null;
+  }
+  const claves_posibles: Record<number, string[]> = {
+    0: ['dom', 'domingo'],
+    1: ['lun', 'lunes'],
+    2: ['mar', 'martes'],
+    3: ['mie', 'miercoles', 'miércoles'],
+    4: ['jue', 'jueves'],
+    5: ['vie', 'viernes'],
+    6: ['sab', 'sabado', 'sábado'],
+  };
+  const claves = claves_posibles[dia_semana] || [];
+  for (const c of claves) {
+    const v = horario_semanal[c] || horario_semanal[c.toUpperCase()];
+    if (typeof v === 'string' && v.trim() !== '' && v.trim() !== '—' && v.trim() !== '-') {
+      return v.trim();
+    }
+  }
+  return null;
+}
+
+export function obtenerDiaSemanaDesdeFechaIso(fecha_iso?: string | null): number | null {
+  const iso = extraerFechaIsoSinDesfase(fecha_iso);
+  if (!iso) return null;
+  const [anio, mes, dia] = iso.split('-').map(Number);
+  return new Date(Date.UTC(anio, mes - 1, dia, 12, 0, 0)).getUTCDay();
+}

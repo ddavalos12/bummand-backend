@@ -1,19 +1,31 @@
 import { Injectable, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { RegistroAsistencia, TipoAsistencia } from '../asistencia/entidades/registro-asistencia.entidad';
+import {
+  EstadoAprobacionAsistencia,
+  RegistroAsistencia,
+  TipoAsistencia,
+} from '../asistencia/entidades/registro-asistencia.entidad';
 import { SolicitudPasajes, EstadoSolicitud } from '../pasajes/entidades/solicitud-pasaje.entidad';
 import { Becario } from '../becarios/entidades/becario.entidad';
 import { Evaluacion, EstadoEvaluacion } from '../evaluaciones/entidades/evaluacion.entidad';
 import { Multa } from '../asistencia/entidades/multa.entidad';
-import { Justificacion, EstadoJustificacion } from '../justificaciones/entidades/justificacion.entidad';
+import {
+  EstadoJustificacion,
+  Justificacion,
+  TipoIncidencia,
+} from '../justificaciones/entidades/justificacion.entidad';
 import { Usuario } from '../usuarios/entidades/usuario.entidad';
 import { obtenerBecariosDesignadosMentor } from '../../utilidades/filtro-mentor.utilidad';
 import {
   extraerFechaIsoSinDesfase,
+  extraerHoraInicioHorario,
   NOMBRES_MESES_CORTOS_ESPANOL,
+  obtenerDiaSemanaDesdeFechaIso,
   obtenerFechaHoraBolivia,
+  obtenerHorarioDelDiaSemana,
   obtenerPeriodoCorteDesdeFechaIso,
+  parsearMinutosDesdeHora,
 } from '../../utilidades/fecha-bolivia.utilidad';
 
 export interface MetricasGenerales {
@@ -485,10 +497,87 @@ export class DashboardServicio {
     };
   }
 
+  private esJustificacionCompatibleConTipo(
+    tipo_incidencia: TipoIncidencia | string | undefined,
+    tipo_actividad: TipoAsistencia,
+  ): boolean {
+    if (!tipo_incidencia || tipo_incidencia === TipoIncidencia.OTRO) {
+      return true;
+    }
+    if (tipo_actividad === TipoAsistencia.ESCUELA_LIDERES) {
+      return tipo_incidencia === TipoIncidencia.ESCUELA_LIDERES;
+    }
+    if (tipo_actividad === TipoAsistencia.ACCIONES_SERVICIO) {
+      return tipo_incidencia === TipoIncidencia.ASISTENCIA_EVENTO;
+    }
+    return tipo_incidencia === TipoIncidencia.ASISTENCIA_PRACTICAS;
+  }
+
+  private resolverHoraPrevistaYRetraso(
+    asistencia: RegistroAsistencia,
+    becario: Becario | undefined,
+    fecha_iso: string,
+  ): { minutos_retraso: number; hora_prevista: string } {
+    const tipo_reg = asistencia.tipo || TipoAsistencia.PRACTICAS;
+    const defecto_hora = tipo_reg === TipoAsistencia.ESCUELA_LIDERES ? '14:30' : '08:00';
+
+    let hora_prevista_ref = extraerHoraInicioHorario(asistencia.hora_prevista);
+    if (!hora_prevista_ref) {
+      if (tipo_reg === TipoAsistencia.ESCUELA_LIDERES) {
+        hora_prevista_ref = '14:30';
+      } else if (tipo_reg === TipoAsistencia.PRACTICAS) {
+        const dia_semana = obtenerDiaSemanaDesdeFechaIso(fecha_iso);
+        if (dia_semana !== null) {
+          const horario_dia = obtenerHorarioDelDiaSemana(becario?.horario_semanal, dia_semana);
+          hora_prevista_ref = extraerHoraInicioHorario(horario_dia);
+        }
+      }
+    }
+
+    if (
+      asistencia.es_registro_manual ||
+      asistencia.estado_aprobacion === EstadoAprobacionAsistencia.APROBADO_ADMINISTRACION
+    ) {
+      return {
+        minutos_retraso: 0,
+        hora_prevista: hora_prevista_ref || defecto_hora,
+      };
+    }
+
+    if (asistencia.minutos_retraso && asistencia.minutos_retraso > 0) {
+      return {
+        minutos_retraso: asistencia.minutos_retraso,
+        hora_prevista: hora_prevista_ref || defecto_hora,
+      };
+    }
+
+    const min_ingreso = parsearMinutosDesdeHora(asistencia.hora_ingreso);
+    const min_prevista = parsearMinutosDesdeHora(hora_prevista_ref);
+    if (min_ingreso !== null && min_prevista !== null && min_ingreso > min_prevista) {
+      return {
+        minutos_retraso: min_ingreso - min_prevista,
+        hora_prevista: hora_prevista_ref || defecto_hora,
+      };
+    }
+
+    if (asistencia.dentro_de_horario === false) {
+      return {
+        minutos_retraso: 1,
+        hora_prevista: hora_prevista_ref || defecto_hora,
+      };
+    }
+
+    return {
+      minutos_retraso: 0,
+      hora_prevista: hora_prevista_ref || defecto_hora,
+    };
+  }
+
   async obtenerSeguimientoSemanal(
     supervisor_id?: number,
     fecha_referencia?: string | Date,
     usuario?: Usuario,
+    tipo_actividad?: string,
   ): Promise<SeguimientoSemanal> {
     const fecha_ref_iso = extraerFechaIsoSinDesfase(fecha_referencia);
     const bo = fecha_ref_iso
@@ -505,6 +594,14 @@ export class DashboardServicio {
 
     const inicio_str = fecha_lunes.toISOString().split('T')[0];
     const fin_str = fecha_domingo.toISOString().split('T')[0];
+
+    const tipo_norm = (tipo_actividad || '').trim().toLowerCase();
+    const tipo_filtro: TipoAsistencia | null =
+      tipo_norm === TipoAsistencia.PRACTICAS ||
+      tipo_norm === TipoAsistencia.ESCUELA_LIDERES ||
+      tipo_norm === TipoAsistencia.ACCIONES_SERVICIO
+        ? (tipo_norm as TipoAsistencia)
+        : null;
 
     const where_becario = supervisor_id ? { supervisor_id } : {};
     let becarios = await this.becario_repo.find({
@@ -541,43 +638,70 @@ export class DashboardServicio {
       .addOrderBy('asistencia.hora_ingreso', 'DESC')
       .getMany();
 
-    const asistencias_filtradas = asistencias_semana.filter((a) => set_becarios.has(a.becario_id));
+    const asistencias_filtradas = asistencias_semana.filter((a) => {
+      if (!set_becarios.has(a.becario_id)) return false;
+      if (tipo_filtro) {
+        return (a.tipo || TipoAsistencia.PRACTICAS) === tipo_filtro;
+      }
+      return true;
+    });
 
     const todas_justificaciones =
       this.justificacion_repo && typeof this.justificacion_repo.find === 'function'
         ? await this.justificacion_repo.find()
         : [];
     const permisos_semana_set = new Set<string>();
+    const permisos_por_asistencia_id = new Set<number>();
+    const permisos_semana_lista: Array<{ becario_id: number; fecha: string; tipo_incidencia?: TipoIncidencia | string }> = [];
     const permisos_semana_por_becario = new Map<number, Set<string>>();
 
     for (const j of todas_justificaciones || []) {
       const es_aprobada =
         j.estado === EstadoJustificacion.APROBADA ||
         j.estado === EstadoJustificacion.APROBADO_ADMINISTRACION;
-      if (!es_aprobada || !set_becarios.has(j.becario_id) || !j.fecha_incidencia) continue;
+      if (!es_aprobada || !set_becarios.has(j.becario_id)) continue;
+      if (j.referencia_id) {
+        permisos_por_asistencia_id.add(Number(j.referencia_id));
+      }
+      if (!j.fecha_incidencia) continue;
       const f_str =
         j.fecha_incidencia instanceof Date
           ? j.fecha_incidencia.toISOString().split('T')[0]
           : String(j.fecha_incidencia).split('T')[0];
       if (f_str >= inicio_str && f_str <= fin_str) {
-        permisos_semana_set.add(`${j.becario_id}_${f_str}`);
-        const set_f = permisos_semana_por_becario.get(j.becario_id) || new Set<string>();
-        set_f.add(f_str);
-        permisos_semana_por_becario.set(j.becario_id, set_f);
+        permisos_semana_lista.push({
+          becario_id: j.becario_id,
+          fecha: f_str,
+          tipo_incidencia: j.tipo_incidencia,
+        });
+        if (!tipo_filtro || this.esJustificacionCompatibleConTipo(j.tipo_incidencia, tipo_filtro)) {
+          permisos_semana_set.add(`${j.becario_id}_${f_str}`);
+          const set_f = permisos_semana_por_becario.get(j.becario_id) || new Set<string>();
+          set_f.add(f_str);
+          permisos_semana_por_becario.set(j.becario_id, set_f);
+        }
       }
     }
 
     const becarios_con_retraso: ItemBecarioConRetraso[] = [];
     for (const a of asistencias_filtradas) {
-      const f_str = a.fecha instanceof Date ? a.fecha.toISOString().split('T')[0] : String(a.fecha);
-      if (permisos_semana_set.has(`${a.becario_id}_${f_str}`)) {
+      const f_str = extraerFechaIsoSinDesfase(a.fecha) || String(a.fecha).slice(0, 10);
+      const tipo_reg = a.tipo || TipoAsistencia.PRACTICAS;
+      const cubierta_por_permiso =
+        (a.id && permisos_por_asistencia_id.has(a.id)) ||
+        permisos_semana_lista.some(
+          (p) =>
+            p.becario_id === a.becario_id &&
+            p.fecha === f_str &&
+            this.esJustificacionCompatibleConTipo(p.tipo_incidencia, tipo_reg),
+        );
+      if (cubierta_por_permiso) {
         continue;
       }
-      const tiene_retraso = (a.minutos_retraso && a.minutos_retraso > 0) || a.dentro_de_horario === false;
-      if (tiene_retraso && a.hora_ingreso) {
-        const b = mapa_becarios.get(a.becario_id) || a.becario;
-        const minutos = a.minutos_retraso > 0 ? a.minutos_retraso : 1;
-        const tipo_reg = a.tipo || TipoAsistencia.PRACTICAS;
+
+      const b = mapa_becarios.get(a.becario_id) || a.becario;
+      const evaluacion_retraso = this.resolverHoraPrevistaYRetraso(a, b, f_str);
+      if (evaluacion_retraso.minutos_retraso > 0 && a.hora_ingreso) {
         const sede_reg =
           tipo_reg === TipoAsistencia.ESCUELA_LIDERES
             ? a.bloque || 'Escuela de Líderes Diaconales'
@@ -595,10 +719,8 @@ export class DashboardServicio {
           tipo_actividad: tipo_reg,
           sede: sede_reg,
           hora_ingreso: a.hora_ingreso,
-          hora_prevista:
-            a.hora_prevista ||
-            (tipo_reg === TipoAsistencia.ESCUELA_LIDERES ? '14:30' : '08:00'),
-          minutos_retraso: a.minutos_retraso || minutos,
+          hora_prevista: evaluacion_retraso.hora_prevista,
+          minutos_retraso: evaluacion_retraso.minutos_retraso,
           fecha: f_str,
         });
       }

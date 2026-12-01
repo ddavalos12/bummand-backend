@@ -87,18 +87,13 @@ describe('AsistenciaServicio', () => {
 
   describe('Verificación de puntualidad según horario semanal y Escuela de Líderes', () => {
     it('debe registrar como puntual en Prácticas cuando marca dentro de su horario asignado', async () => {
-      // Configuramos el horario del becario para que coincida con el día actual
-      const ahora = new Date();
-      const dias = ['dom', 'lun', 'mar', 'mie', 'jue', 'vie', 'sab'];
-      const dia_clave = dias[ahora.getDay()];
-
-      // Simulamos que la hora límite es 2 horas en el futuro para que sea puntual
-      const hora_futura = `${String((ahora.getHours() + 2) % 24).padStart(2, '0')}:00`;
+      jest.useFakeTimers();
+      jest.setSystemTime(new Date(2026, 10, 30, 9, 45, 0));
 
       const becario_mock: Partial<Becario> = {
         id: 10,
         usuario_id: 10,
-        horario_semanal: { [dia_clave]: `${hora_futura}-14:00` },
+        horario_semanal: { lun: '10:00-14:00' },
         lugar_practica: {
           id: 1,
           nombre: 'Agencia Central',
@@ -120,23 +115,18 @@ describe('AsistenciaServicio', () => {
 
       expect(resultado.registro.dentro_de_horario).toBe(true);
       expect(resultado.registro.minutos_retraso).toBe(0);
-      expect(resultado.registro.hora_prevista).toBe(hora_futura);
+      expect(resultado.registro.hora_prevista).toBe('10:00');
       expect(resultado.advertencia).toContain('✓ Ingreso puntual — dentro del horario');
     });
 
-    it('debe registrar como horario semanal flexible (sin retraso) en Prácticas incluso si marca posterior a la hora referencial', async () => {
-      const ahora = new Date();
-      const dias = ['dom', 'lun', 'mar', 'mie', 'jue', 'vie', 'sab'];
-      const dia_clave = dias[ahora.getDay()];
-
-      // Simulamos que la hora prevista referencial era hace 20 minutos
-      const fecha_pasada = new Date(ahora.getTime() - 20 * 60000);
-      const hora_pasada = `${String(fecha_pasada.getHours()).padStart(2, '0')}:${String(fecha_pasada.getMinutes()).padStart(2, '0')}`;
+    it('debe registrar con retraso en Prácticas sin emitir multa cuando marca posterior a la hora asignada', async () => {
+      jest.useFakeTimers();
+      jest.setSystemTime(new Date(2026, 10, 30, 10, 20, 0));
 
       const becario_mock: Partial<Becario> = {
         id: 11,
         usuario_id: 11,
-        horario_semanal: { [dia_clave]: `${hora_pasada}-13:00` },
+        horario_semanal: { lun: '10:00-14:00' },
         lugar_practica: {
           id: 1,
           nombre: 'Agencia Central',
@@ -156,10 +146,11 @@ describe('AsistenciaServicio', () => {
         longitud: -68.150000,
       });
 
-      expect(resultado.registro.dentro_de_horario).toBe(true);
-      expect(resultado.registro.minutos_retraso).toBe(0);
-      expect(resultado.registro.hora_prevista).toBe(hora_pasada);
-      expect(resultado.advertencia).toContain('✓ Ingreso puntual — dentro del horario flexible');
+      expect(resultado.registro.dentro_de_horario).toBe(false);
+      expect(resultado.registro.minutos_retraso).toBe(20);
+      expect(resultado.registro.hora_prevista).toBe('10:00');
+      expect(resultado.advertencia).toContain('⚠ Ingreso registrado con retraso de 20 min');
+      expect(multa_repo.create).not.toHaveBeenCalled();
     });
 
     it('debe indicar horario semanal flexible (9h/sem · 36h/mes) si el día actual no tiene apoyo fijo en Prácticas', async () => {
@@ -812,8 +803,8 @@ describe('AsistenciaServicio', () => {
     });
 
     it('debe soportar horario de apoyo en Sábado (dia_semana === 6) y horario vacío sin falsos retrasos', async () => {
-      // Sábado 28 de noviembre de 2026 a las 08:35 hora Bolivia (UTC-4 -> 12:35Z)
-      jest.useFakeTimers().setSystemTime(new Date('2026-11-28T12:35:00.000Z'));
+      // Sábado 28 de noviembre de 2026 a las 08:25 hora Bolivia (UTC-4 -> 12:25Z) — puntual
+      jest.useFakeTimers().setSystemTime(new Date('2026-11-28T12:25:00.000Z'));
 
       becario_repo.findOne.mockResolvedValue({
         id: 20,
@@ -839,6 +830,19 @@ describe('AsistenciaServicio', () => {
       expect(res_sabado.registro.dentro_de_horario).toBe(true);
       expect(res_sabado.registro.minutos_retraso).toBe(0);
       expect(res_sabado.registro.hora_prevista).toBe('08:30');
+
+      // Sábado 28 de noviembre de 2026 a las 08:35 hora Bolivia (UTC-4 -> 12:35Z) — 5 min de retraso sin multa
+      jest.setSystemTime(new Date('2026-11-28T12:35:00.000Z'));
+      const res_sabado_tarde = await servicio.registrarIngreso({
+        becario_id: 20,
+        tipo: TipoAsistencia.PRACTICAS,
+        latitud: -16.500054,
+        longitud: -68.173455,
+      });
+      expect(res_sabado_tarde.registro.dentro_de_horario).toBe(false);
+      expect(res_sabado_tarde.registro.minutos_retraso).toBe(5);
+      expect(res_sabado_tarde.registro.hora_prevista).toBe('08:30');
+      expect(multa_repo.create).not.toHaveBeenCalled();
 
       // Becario sin horario asignado ({})
       becario_repo.findOne.mockResolvedValue({

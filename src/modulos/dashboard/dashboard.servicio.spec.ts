@@ -253,5 +253,81 @@ describe('DashboardServicio', () => {
       expect(semana.becarios_con_retraso[0].sede).toBe('Escuela de Líderes Diaconales');
       expect(semana.becarios_con_retraso[0].hora_prevista).toBe('14:30');
     });
+
+    it('recupera retrasos históricos en Prácticas comparando hora_ingreso contra horario_semanal y filtra por tipo', async () => {
+      becario_repo.find.mockResolvedValue([
+        {
+          id: 1,
+          carrera: 'Estadística',
+          unidad: 'Productos y Canales',
+          horario_semanal: { lunes: '13:00 - 16:30' },
+          usuario: { nombre: 'Adai Huayta' },
+        },
+        {
+          id: 2,
+          carrera: 'Informática',
+          unidad: 'Seguridad Física',
+          horario_semanal: { martes: '12:00 - 16:00' },
+          usuario: { nombre: 'Daniel Davalos' },
+        },
+      ]);
+
+      const asistencias_mixtas = [
+        {
+          id: 101,
+          becario_id: 1,
+          tipo: TipoAsistencia.PRACTICAS,
+          hora_ingreso: '13:25:00',
+          hora_prevista: null,
+          minutos_retraso: 0,
+          dentro_de_horario: true,
+          es_registro_manual: false,
+          fecha: new Date('2026-11-23'),
+        },
+        {
+          id: 102,
+          becario_id: 2,
+          tipo: TipoAsistencia.ESCUELA_LIDERES,
+          bloque: 'Escuela de Líderes Diaconales',
+          hora_ingreso: '14:42:00',
+          hora_prevista: '14:30',
+          minutos_retraso: 12,
+          dentro_de_horario: false,
+          es_registro_manual: false,
+          fecha: new Date('2026-11-27'),
+        },
+      ];
+
+      const qb_mock = {
+        leftJoinAndSelect: jest.fn().mockReturnThis(),
+        where: jest.fn().mockReturnThis(),
+        orderBy: jest.fn().mockReturnThis(),
+        addOrderBy: jest.fn().mockReturnThis(),
+        getMany: jest.fn().mockResolvedValue(asistencias_mixtas),
+      };
+      asistencia_repo.createQueryBuilder.mockReturnValue(qb_mock);
+
+      const practicas = await servicio.obtenerSeguimientoSemanal(
+        undefined,
+        '2026-11-23',
+        undefined,
+        'practicas',
+      );
+      expect(practicas.becarios_con_retraso).toHaveLength(1);
+      expect(practicas.becarios_con_retraso[0].becario.nombre).toBe('Adai Huayta');
+      expect(practicas.becarios_con_retraso[0].hora_prevista).toBe('13:00');
+      expect(practicas.becarios_con_retraso[0].minutos_retraso).toBe(25);
+      expect(practicas.asistencia_semanal.asistieron).toHaveLength(1);
+
+      const escuela = await servicio.obtenerSeguimientoSemanal(
+        undefined,
+        '2026-11-23',
+        undefined,
+        'escuela_lideres',
+      );
+      expect(escuela.becarios_con_retraso).toHaveLength(1);
+      expect(escuela.becarios_con_retraso[0].becario.nombre).toBe('Daniel Davalos');
+      expect(escuela.asistencia_semanal.asistieron).toHaveLength(1);
+    });
   });
 });

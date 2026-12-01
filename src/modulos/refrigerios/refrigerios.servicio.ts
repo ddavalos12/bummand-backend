@@ -271,7 +271,13 @@ export class RefrigeriosServicio implements OnModuleInit {
         ? Number(dto.costo_total_bs)
         : 0;
 
-    if (total > 0 && raciones > 0 && (dto.costo_unitario_bs === undefined || Number(dto.costo_unitario_bs) <= 0)) {
+    if (
+      total > 0 &&
+      raciones > 0 &&
+      (dto.costo_unitario_bs === undefined ||
+        Number(dto.costo_unitario_bs) <= 0 ||
+        Math.abs(raciones * unitario - total) > 0.5)
+    ) {
       unitario = Number((total / raciones).toFixed(2));
     } else if (total === 0 && raciones > 0) {
       total = Number((raciones * unitario).toFixed(2));
