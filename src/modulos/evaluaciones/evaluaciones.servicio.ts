@@ -1825,10 +1825,11 @@ export class EvaluacionesServicio {
     }
 
     let evaluador_id = 1;
-    const modalidad_llenado =
-      usuario && (usuario.rol === Rol.SUPERVISOR || usuario.rol === Rol.ADMINISTRADOR)
-        ? 'perfil_supervisor'
-        : dto.modalidad_llenado || 'perfil_supervisor';
+    const es_evaluador_autorizado =
+      usuario && (esRolMentor(usuario.rol) || usuario.rol === Rol.ADMINISTRADOR);
+    const modalidad_llenado = es_evaluador_autorizado
+      ? 'perfil_supervisor'
+      : dto.modalidad_llenado || 'perfil_supervisor';
 
     if (dto.codigo_verificacion && dto.codigo_verificacion.trim().length > 0) {
       const codigo_limpio = dto.codigo_verificacion.trim();
@@ -1841,12 +1842,12 @@ export class EvaluacionesServicio {
     }
 
     const nombre_evaluador =
-      (usuario && (usuario.rol === Rol.SUPERVISOR || usuario.rol === Rol.ADMINISTRADOR) ? usuario.nombre : null) ||
+      (es_evaluador_autorizado ? usuario.nombre : null) ||
       dto.nombre_mentor ||
       dto.supervisor_nombre ||
       'Supervisor Diaconía';
     const correo_evaluador =
-      (usuario && (usuario.rol === Rol.SUPERVISOR || usuario.rol === Rol.ADMINISTRADOR) ? usuario.correo : null) ||
+      (es_evaluador_autorizado ? usuario.correo : null) ||
       'supervisor@diaconia.bo';
     if (this.evaluador_repo?.findOne) {
       let evaluador = await this.evaluador_repo.findOne({ where: { nombre: nombre_evaluador } });
@@ -3758,7 +3759,7 @@ export class EvaluacionesServicio {
     usuario: Usuario,
     periodo_id?: number,
   ) {
-    if (usuario.rol !== Rol.SUPERVISOR && usuario.rol !== Rol.ADMINISTRADOR) {
+    if (!esRolMentor(usuario.rol) && usuario.rol !== Rol.ADMINISTRADOR) {
       throw new ForbiddenException(
         'Acceso exclusivo para Mentores/Supervisores o Administración.',
       );
@@ -3776,7 +3777,8 @@ export class EvaluacionesServicio {
       throw new NotFoundException('Becario no encontrado.');
     }
 
-    this.verificarTokenQrMentor(token, becario.id, periodo_id);
+    const token_verificado = this.verificarTokenQrMentor(token, becario.id, periodo_id);
+    const periodo_efectivo = periodo_id ?? token_verificado.periodo_id;
 
     if (esRolMentor(usuario.rol)) {
       const designados = await obtenerBecariosDesignadosMentor(
@@ -3792,10 +3794,11 @@ export class EvaluacionesServicio {
       }
     }
 
-    const detalle = await this.obtenerEvaluacionModulo3Becario(becario.id, periodo_id, usuario);
+    const detalle = await this.obtenerEvaluacionModulo3Becario(becario.id, periodo_efectivo, usuario);
 
     return {
       becario_id: becario.id,
+      periodo_id: periodo_efectivo,
       nombre: becario.usuario?.nombre || becario.nombre || 'Becario',
       carrera: becario.carrera,
       universidad: becario.universidad,
