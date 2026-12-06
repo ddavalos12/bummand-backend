@@ -1,6 +1,9 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Transform } from 'class-transformer';
 import { IsEnum, IsNotEmpty, IsNumber, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
 import { Tramo } from '../entidades/recorrido.entidad';
+
+export const TARIFA_MAXIMA_RECORRIDO_BS = 200;
 
 export class AgregarRecorridoDto {
   @ApiPropertyOptional({
@@ -47,16 +50,18 @@ export class AgregarRecorridoDto {
   @MaxLength(150)
   destino: string;
 
-  @ApiProperty({
+  @ApiPropertyOptional({
     example: 3.50,
-    description: 'Tarifa del transporte público en Bolivianos (entre Bs 0.01 y 50.00)',
+    description:
+      'Tarifa total del recorrido en Bolivianos (entre Bs 0.01 y 200.00). Si se envía detalle_tramos_json con montos por tramo, debe coincidir con su suma (o puede omitirse para calcularla automáticamente).',
     minimum: 0.01,
-    maximum: 50.00,
+    maximum: TARIFA_MAXIMA_RECORRIDO_BS,
   })
+  @IsOptional()
   @IsNumber()
   @Min(0.01)
-  @Max(50)
-  tarifa: number;
+  @Max(TARIFA_MAXIMA_RECORRIDO_BS)
+  tarifa?: number;
 
   @ApiPropertyOptional({
     example: 'Apoyo en digitalización de expedientes de cartera en Agencia Central',
@@ -193,18 +198,34 @@ export class AgregarRecorridoDto {
   medioTransporte?: string;
 
   @ApiPropertyOptional({
-    example: '[{"tipo":"teleferico","linea":"morada"}]',
-    description: 'Detalle estructurado en formato JSON con tramos, combinaciones y líneas de teleférico',
+    example:
+      '[{"tramo":"salida","calle":"Av. 6 de Marzo","nombre":"Ceja","monto":2.5},{"tramo":"intermedio","calle":"Estación Central","nombre":"Mi Teleférico","monto":3.0},{"tramo":"llegada","calle":"Av. Montes","nombre":"Oficina Central","monto":0}]',
+    description:
+      'Detalle estructurado en formato JSON (cadena o arreglo/objeto serializable) con tramos individuales, calles, combinaciones, líneas de teleférico y montos por tramo',
   })
   @IsOptional()
+  @Transform(({ value }) =>
+    typeof value === 'string'
+      ? value
+      : value !== undefined && value !== null
+        ? JSON.stringify(value)
+        : value,
+  )
   @IsString()
   detalle_tramos_json?: string;
 
   @ApiPropertyOptional({
-    example: '[{"tipo":"teleferico","linea":"morada"}]',
+    example: '[{"tramo":"salida","calle":"Av. 6 de Marzo","nombre":"Ceja","monto":2.5}]',
     description: 'Alias en camelCase de detalle de tramos en JSON',
   })
   @IsOptional()
+  @Transform(({ value }) =>
+    typeof value === 'string'
+      ? value
+      : value !== undefined && value !== null
+        ? JSON.stringify(value)
+        : value,
+  )
   @IsString()
   detalleTramosJson?: string;
 }

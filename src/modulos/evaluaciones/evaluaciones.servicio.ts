@@ -26,6 +26,10 @@ import {
 } from './entidades/caso-seguimiento-pastoral.entidad';
 import { PREGUNTAS_BIENESTAR_DEFECTO } from './constantes/preguntas-bienestar.constantes';
 import {
+  PREGUNTAS_MENTOR_ESCALA,
+  PREGUNTAS_ABIERTAS_MENTOR,
+} from './constantes/preguntas-mentor.constantes';
+import {
   CRITERIOS_OFICIALES_TABLA,
   RANGOS_APROBACION_OFICIALES,
   REGISTROS_CONSOLIDADO_SEM_II,
@@ -1795,20 +1799,24 @@ export class EvaluacionesServicio {
       );
     }
 
-    let periodo_id = dto.periodo_id;
-    if (!periodo_id && this.periodo_repo?.findOne) {
-      if (dto.periodo) {
-        const p_por_nombre = await this.periodo_repo.findOne({ where: { nombre: dto.periodo } });
-        if (p_por_nombre) periodo_id = p_por_nombre.id;
-      }
-      if (!periodo_id) {
-        const p_activo = await this.periodo_repo.findOne({ where: { estado: EstadoPeriodo.ABIERTO } });
-        if (p_activo) periodo_id = p_activo.id;
-      }
+    let periodo_solicitado = dto.periodo_id;
+    if (!periodo_solicitado && dto.periodo && this.periodo_repo?.findOne) {
+      const p_por_nombre = await this.periodo_repo.findOne({ where: { nombre: dto.periodo } });
+      if (p_por_nombre) periodo_solicitado = p_por_nombre.id;
+    }
+
+    const token_verificado = this.verificarTokenQrMentor(
+      dto.token,
+      dto.becario_id,
+      periodo_solicitado,
+    );
+
+    let periodo_id = periodo_solicitado || token_verificado.periodo_id;
+    if (!periodo_id && this.periodo_repo) {
+      const p_activo = await this.obtenerPeriodoAbiertoVigente();
+      if (p_activo) periodo_id = p_activo.id;
     }
     if (!periodo_id) periodo_id = 2;
-
-    this.verificarTokenQrMentor(dto.token, dto.becario_id, periodo_id);
 
     if (usuario && esRolMentor(usuario.rol) && this.becario_repo && typeof this.becario_repo.find === 'function') {
       const designados = await obtenerBecariosDesignadosMentor(
@@ -1824,12 +1832,22 @@ export class EvaluacionesServicio {
       }
     }
 
+    let becario_asignado: Becario | null = null;
+    if (this.becario_repo?.findOne) {
+      becario_asignado =
+        (await this.becario_repo.findOne({
+          where: { id: dto.becario_id },
+          relations: { supervisor: true },
+        })) || null;
+    }
+    const supervisor_asignado = becario_asignado?.supervisor || null;
+
     let evaluador_id = 1;
     const es_evaluador_autorizado =
       usuario && (esRolMentor(usuario.rol) || usuario.rol === Rol.ADMINISTRADOR);
     const modalidad_llenado = es_evaluador_autorizado
-      ? 'perfil_supervisor'
-      : dto.modalidad_llenado || 'perfil_supervisor';
+      ? dto.modalidad_llenado || 'perfil_supervisor'
+      : dto.modalidad_llenado || 'qr_publico';
 
     if (dto.codigo_verificacion && dto.codigo_verificacion.trim().length > 0) {
       const codigo_limpio = dto.codigo_verificacion.trim();
@@ -1843,14 +1861,19 @@ export class EvaluacionesServicio {
 
     const nombre_evaluador =
       (es_evaluador_autorizado ? usuario.nombre : null) ||
-      dto.nombre_mentor ||
-      dto.supervisor_nombre ||
+      dto.nombre_mentor?.trim() ||
+      dto.supervisor_nombre?.trim() ||
+      supervisor_asignado?.nombre ||
       'Supervisor Diaconía';
     const correo_evaluador =
       (es_evaluador_autorizado ? usuario.correo : null) ||
+      supervisor_asignado?.correo ||
       'supervisor@diaconia.bo';
     if (this.evaluador_repo?.findOne) {
       let evaluador = await this.evaluador_repo.findOne({ where: { nombre: nombre_evaluador } });
+      if (!evaluador && correo_evaluador) {
+        evaluador = await this.evaluador_repo.findOne({ where: { correo: correo_evaluador } });
+      }
       if (!evaluador) {
         evaluador = await this.evaluador_repo.findOne({ where: { tipo: TipoEvaluador.SUPERVISOR } });
       }
@@ -1939,7 +1962,13 @@ export class EvaluacionesServicio {
       puntaje_21: dto.puntaje_21 !== undefined ? dto.puntaje_21 : datos_previos.puntaje_21,
       modalidad_llenado,
       codigo_verificacion: dto.codigo_verificacion || datos_previos.codigo_verificacion || null,
-      supervisor_usuario_id: usuario?.id || datos_previos.supervisor_usuario_id || null,
+      supervisor_usuario_id:
+        usuario?.id ||
+        becario_asignado?.supervisor_id ||
+        supervisor_asignado?.id ||
+        datos_previos.supervisor_usuario_id ||
+        null,
+      acceso_publico_qr: !usuario,
       fecha_actualizacion: new Date().toISOString(),
       ...(dto.respuestas || {}),
     };
@@ -1965,7 +1994,16 @@ export class EvaluacionesServicio {
       evaluacion.fecha_evaluacion = new Date();
     }
 
-    return this.evaluacion_repo.save(evaluacion);
+    const guardada = await this.evaluacion_repo.save(evaluacion);
+    this.tiempo_real_gateway?.notificarEvaluacion({
+      accion: 'mentor_qr_evaluado',
+      modulo_id: 3,
+      becario_id: dto.becario_id,
+      evaluacion_id: guardada.id,
+      puntaje: guardada.puntaje,
+      estado: guardada.estado,
+    });
+    return guardada;
   }
 
   async registrarEvaluacionSocioeconomica(dto: ReceptorSocioeconomicaDto): Promise<Evaluacion> {
@@ -3738,7 +3776,11 @@ export class EvaluacionesServicio {
     });
 
     const token_qr = this.generarTokenQrMentor(becario.id, periodo_activo_id);
-    const url_frontend = (process.env.FRONTEND_URL || 'https://bummand-frontend.vercel.app').replace(/\/+$/, '');
+    const url_frontend_raw =
+      this.config_servicio?.get<string>('FRONTEND_URL')?.trim() ||
+      process.env.FRONTEND_URL?.trim() ||
+      'https://bummand-frontend.vercel.app';
+    const url_frontend = url_frontend_raw.replace(/\/+$/, '');
     const qr_url = `${url_frontend}/evaluar-mentor?becario_id=${becario.id}&token=${token_qr}`;
 
     return {
@@ -3756,10 +3798,10 @@ export class EvaluacionesServicio {
   async validarQrMentor(
     becario_id: number,
     token: string | undefined,
-    usuario: Usuario,
+    usuario?: Usuario,
     periodo_id?: number,
   ) {
-    if (!esRolMentor(usuario.rol) && usuario.rol !== Rol.ADMINISTRADOR) {
+    if (usuario && !esRolMentor(usuario.rol) && usuario.rol !== Rol.ADMINISTRADOR) {
       throw new ForbiddenException(
         'Acceso exclusivo para Mentores/Supervisores o Administración.',
       );
@@ -3780,7 +3822,7 @@ export class EvaluacionesServicio {
     const token_verificado = this.verificarTokenQrMentor(token, becario.id, periodo_id);
     const periodo_efectivo = periodo_id ?? token_verificado.periodo_id;
 
-    if (esRolMentor(usuario.rol)) {
+    if (usuario && esRolMentor(usuario.rol)) {
       const designados = await obtenerBecariosDesignadosMentor(
         this.becario_repo,
         usuario,
@@ -3794,20 +3836,30 @@ export class EvaluacionesServicio {
       }
     }
 
-    const detalle = await this.obtenerEvaluacionModulo3Becario(becario.id, periodo_efectivo, usuario);
+    const [detalle, periodo_info] = await Promise.all([
+      this.obtenerEvaluacionModulo3Becario(becario.id, periodo_efectivo, usuario),
+      this.periodo_repo?.findOne
+        ? this.periodo_repo.findOne({ where: { id: periodo_efectivo } })
+        : Promise.resolve(null),
+    ]);
 
     return {
       becario_id: becario.id,
       periodo_id: periodo_efectivo,
+      periodo_nombre: periodo_info?.nombre || null,
       nombre: becario.usuario?.nombre || becario.nombre || 'Becario',
       carrera: becario.carrera,
       universidad: becario.universidad,
       unidad: becario.unidad || becario.lugar_practica?.nombre || 'Oficina Central',
-      supervisor_nombre: becario.supervisor?.nombre || usuario.nombre,
+      supervisor_id: becario.supervisor_id ?? becario.supervisor?.id ?? null,
+      supervisor_nombre: becario.supervisor?.nombre || usuario?.nombre || 'Mentor asignado',
       evaluado: detalle.evaluado,
       estado: detalle.evaluacion?.estado || EstadoEvaluacion.PENDIENTE,
       evaluacion_id: detalle.evaluacion?.id || null,
       datos_formulario: detalle.datos_formulario,
+      acceso_publico_qr: !usuario,
+      preguntas_escala: PREGUNTAS_MENTOR_ESCALA,
+      preguntas_abiertas: PREGUNTAS_ABIERTAS_MENTOR,
     };
   }
 

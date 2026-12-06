@@ -1103,5 +1103,71 @@ describe('EvaluacionesServicio', () => {
       );
       expect(periodos).toHaveLength(1);
     });
+
+    it('permite validarQrMentor y procesarReceptorMentorQr sin sesión JWT cuando el token QR HMAC es válido', async () => {
+      becario_repo.findOne.mockResolvedValue({
+        id: 1,
+        nombre: 'Becario QR',
+        carrera: 'Ingeniería de Sistemas',
+        universidad: 'UMSA',
+        unidad: 'Agencia Central',
+        supervisor_id: 10,
+        supervisor: { id: 10, nombre: 'Mentor Asignado', correo: 'mentor@diaconia.bo' },
+        usuario: { nombre: 'Becario QR' },
+      });
+      periodo_repo.findOne.mockResolvedValue({
+        id: 2,
+        nombre: 'Semestre II - 2026',
+        estado: EstadoPeriodo.ABIERTO,
+      });
+      evaluacion_repo.findOne.mockResolvedValue(null);
+      evaluador_repo.findOne.mockResolvedValue({
+        id: 7,
+        nombre: 'Mentor Asignado',
+        correo: 'mentor@diaconia.bo',
+        tipo: 'supervisor',
+      });
+      evaluacion_repo.create.mockImplementation((d: any) => ({ ...d, id: 120 }));
+      evaluacion_repo.save.mockImplementation((d: any) => Promise.resolve({ ...d, id: 120 }));
+
+      const token = (servicio as any).generarTokenQrMentor(1, 2);
+
+      // 1. Validación pública del QR (sin usuario)
+      const validado = await servicio.validarQrMentor(1, token, undefined, 2);
+      expect(validado.becario_id).toBe(1);
+      expect(validado.periodo_id).toBe(2);
+      expect(validado.periodo_nombre).toBe('Semestre II - 2026');
+      expect(validado.supervisor_id).toBe(10);
+      expect(validado.supervisor_nombre).toBe('Mentor Asignado');
+      expect(validado.acceso_publico_qr).toBe(true);
+      expect(validado.evaluado).toBe(false);
+      expect(validado.preguntas_escala).toHaveLength(18);
+      expect(validado.preguntas_abiertas).toHaveLength(3);
+
+      // 2. Envío público del formulario (sin usuario, resolviendo evaluador desde supervisor asignado)
+      const guardada = await servicio.procesarReceptorMentorQr({
+        becario_id: 1,
+        token,
+        calificaciones_1_18: Array(18).fill(9),
+        puntaje_19: 3.33,
+        puntaje_20: 3.33,
+        puntaje_21: 3.34,
+      });
+
+      expect(guardada.id).toBe(120);
+      expect(guardada.evaluador_id).toBe(7);
+      expect(guardada.puntaje).toBe(19);
+      expect((guardada.datos_formulario as any).acceso_publico_qr).toBe(true);
+      expect((guardada.datos_formulario as any).supervisor_usuario_id).toBe(10);
+      expect((guardada.datos_formulario as any).nombre_mentor).toBe('Mentor Asignado');
+
+      // 3. Rechaza sin sesión cuando el token falta o está alterado
+      await expect(servicio.validarQrMentor(1, undefined, undefined, 2)).rejects.toThrow(
+        ForbiddenException,
+      );
+      await expect(servicio.validarQrMentor(1, 'token.alterado', undefined, 2)).rejects.toThrow(
+        ForbiddenException,
+      );
+    });
   });
 });

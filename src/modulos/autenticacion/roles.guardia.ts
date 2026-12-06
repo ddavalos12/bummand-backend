@@ -1,6 +1,7 @@
 import { Injectable, CanActivate, ExecutionContext, ForbiddenException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { ROLES_KEY } from './roles.decorador';
+import { ES_PUBLICO_KEY } from './publico.decorador';
 import { Rol } from '../usuarios/entidades/usuario.entidad';
 
 @Injectable()
@@ -8,6 +9,15 @@ export class RolesGuardia implements CanActivate {
   constructor(private reflector: Reflector) {}
 
   canActivate(context: ExecutionContext): boolean {
+    const es_publico = this.reflector.getAllAndOverride<boolean>(ES_PUBLICO_KEY, [
+      context.getHandler(),
+      context.getClass(),
+    ]);
+
+    if (es_publico) {
+      return true;
+    }
+
     const roles_requeridos = this.reflector.getAllAndOverride<Rol[]>(ROLES_KEY, [
       context.getHandler(),
       context.getClass(),

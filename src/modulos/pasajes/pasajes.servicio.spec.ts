@@ -872,5 +872,105 @@ describe('PasajesServicio', () => {
       }
     });
   });
+
+  describe('Compatibilidad y validación de tarifas por tramos en detalle_tramos_json', () => {
+    it('acepta tramos individuales (salida/intermedio/llegada) coherentes con tarifa y calcula tarifa automáticamente si se omite', async () => {
+      solicitud_repo.findOne.mockResolvedValue({
+        id: 1,
+        becario_id: 5,
+        estado: EstadoSolicitud.BORRADOR,
+        monto_total: 0,
+        monto_devolucion: 0,
+      });
+      recorrido_repo.find.mockResolvedValue([{ tarifa: 5.5, tipo_actividad: 'practicas' }]);
+
+      const detalle_tramos = JSON.stringify([
+        { tramo: 'salida', calle: 'Av. 6 de Marzo', nombre: 'Ceja', monto: 2.5 },
+        { tramo: 'intermedio', calle: 'Estación Central', nombre: 'Mi Teleférico', monto: 3.0 },
+        { tramo: 'llegada', calle: 'Av. Montes', nombre: 'Oficina Central', monto: 0 },
+      ]);
+
+      await servicio.agregarRecorrido({
+        becario_id: 5,
+        fecha: '2026-11-12',
+        tramo: Tramo.IDA,
+        origen: 'Ceja',
+        destino: 'Oficina Central',
+        tarifa: 5.5,
+        detalle_tramos_json: detalle_tramos,
+      });
+
+      expect(recorrido_repo.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          tarifa: 5.5,
+          detalle_tramos_json: detalle_tramos,
+        }),
+      );
+
+      // Si se omite tarifa pero se envían montos individuales en detalle_tramos_json, calcula en centavos exactos
+      await servicio.agregarRecorrido({
+        becario_id: 5,
+        fecha: '2026-11-12',
+        tramo: Tramo.VUELTA,
+        origen: 'Oficina Central',
+        destino: 'Ceja',
+        detalle_tramos_json: detalle_tramos,
+      });
+
+      expect(recorrido_repo.create).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          tarifa: 5.5,
+          detalle_tramos_json: detalle_tramos,
+        }),
+      );
+    });
+
+    it('rechaza con BadRequestException cuando tarifa no coincide con la suma de montos en detalle_tramos_json', async () => {
+      const detalle_tramos = JSON.stringify([
+        { tramo: 'salida', calle: 'Av. 6 de Marzo', nombre: 'Ceja', monto: 2.5 },
+        { tramo: 'intermedio', calle: 'Estación Roja', nombre: 'Teleférico', monto: 3.0 },
+      ]);
+
+      await expect(
+        servicio.agregarRecorrido({
+          becario_id: 5,
+          fecha: '2026-11-12',
+          tramo: Tramo.IDA,
+          origen: 'Ceja',
+          destino: 'Oficina Central',
+          tarifa: 8.0,
+          detalle_tramos_json: detalle_tramos,
+        }),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('permite recorridos multi-tramo mayores a Bs 50 hasta Bs 200 sin migraciones', async () => {
+      solicitud_repo.findOne.mockResolvedValue({
+        id: 1,
+        becario_id: 5,
+        estado: EstadoSolicitud.BORRADOR,
+        monto_total: 0,
+        monto_devolucion: 0,
+      });
+      recorrido_repo.find.mockResolvedValue([{ tarifa: 65, tipo_actividad: 'practicas' }]);
+
+      await servicio.agregarRecorrido({
+        becario_id: 5,
+        fecha: '2026-11-12',
+        tramo: Tramo.IDA,
+        origen: 'Sede Rural',
+        destino: 'Oficina Central',
+        tarifa: 65,
+        detalle_tramos_json: JSON.stringify([
+          { tramo: 'salida', nombre: 'Bus Interprovincial', monto: 60 },
+          { tramo: 'intermedio', nombre: 'Minibús Urbano', monto: 5 },
+        ]),
+      });
+
+      expect(recorrido_repo.create).toHaveBeenCalledWith(
+        expect.objectContaining({ tarifa: 65 }),
+      );
+    });
+  });
 });
 

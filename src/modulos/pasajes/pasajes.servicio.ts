@@ -9,7 +9,11 @@ import { Becario } from '../becarios/entidades/becario.entidad';
 import { Multa } from '../asistencia/entidades/multa.entidad';
 import { Rol, Usuario } from '../usuarios/entidades/usuario.entidad';
 import { CrearSolicitudPasajeDto } from './dtos/crear-solicitud-pasaje.dto';
-import { AgregarRecorridoDto, ItemRecorridoDto } from './dtos/agregar-recorrido.dto';
+import {
+  AgregarRecorridoDto,
+  ItemRecorridoDto,
+  TARIFA_MAXIMA_RECORRIDO_BS,
+} from './dtos/agregar-recorrido.dto';
 import { TiempoRealGateway } from '../tiempo-real/tiempo-real.gateway';
 
 import { CrearTarifaDto } from './dtos/crear-tarifa.dto';
@@ -313,6 +317,114 @@ export class PasajesServicio {
     return guardada;
   }
 
+  private resolverTarifaYDetalleTramos(dto: AgregarRecorridoDto): {
+    tarifa_final: number;
+    detalle_tramos_str: string | null;
+  } {
+    const raw_detalle = dto.detalle_tramos_json ?? dto.detalleTramosJson ?? null;
+    const detalle_tramos_str =
+      raw_detalle === null || raw_detalle === undefined
+        ? null
+        : typeof raw_detalle === 'string'
+          ? raw_detalle.trim() || null
+          : JSON.stringify(raw_detalle);
+
+    let suma_tramos_centavos = 0;
+    let tramos_con_monto = 0;
+
+    if (detalle_tramos_str) {
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(detalle_tramos_str);
+      } catch {
+        throw new BadRequestException(
+          'El campo detalle_tramos_json debe contener un formato JSON válido.',
+        );
+      }
+
+      let lista_tramos: unknown[] = [];
+      if (Array.isArray(parsed)) {
+        lista_tramos = parsed;
+      } else if (parsed && typeof parsed === 'object') {
+        const obj = parsed as Record<string, unknown>;
+        if (Array.isArray(obj.tramos)) {
+          lista_tramos = obj.tramos;
+        } else if (Array.isArray(obj.paradas)) {
+          lista_tramos = obj.paradas;
+        }
+      }
+
+      for (const item of lista_tramos) {
+        if (!item || typeof item !== 'object') continue;
+        const reg = item as Record<string, unknown>;
+        const valor_monto =
+          reg.monto ?? reg.tarifa ?? reg.costo ?? reg.costo_bs ?? reg.tarifa_bs;
+        if (valor_monto === undefined || valor_monto === null || valor_monto === '') {
+          continue;
+        }
+        const monto_num = Number(valor_monto);
+        if (!Number.isFinite(monto_num) || monto_num < 0) {
+          throw new BadRequestException(
+            'Cada monto de tramo en detalle_tramos_json debe ser un número válido mayor o igual a 0.',
+          );
+        }
+        if (monto_num > TARIFA_MAXIMA_RECORRIDO_BS) {
+          throw new BadRequestException(
+            `El monto de un tramo individual no puede exceder Bs ${TARIFA_MAXIMA_RECORRIDO_BS.toFixed(2)}.`,
+          );
+        }
+        suma_tramos_centavos += Math.round(monto_num * 100);
+        tramos_con_monto++;
+      }
+    }
+
+    let tarifa_enviada_centavos: number | null = null;
+    if (dto.tarifa !== undefined && dto.tarifa !== null) {
+      const tarifa_num = Number(dto.tarifa);
+      if (
+        !Number.isFinite(tarifa_num) ||
+        tarifa_num < 0.01 ||
+        tarifa_num > TARIFA_MAXIMA_RECORRIDO_BS
+      ) {
+        throw new BadRequestException(
+          `La tarifa del recorrido debe estar entre Bs 0.01 y Bs ${TARIFA_MAXIMA_RECORRIDO_BS.toFixed(2)}.`,
+        );
+      }
+      tarifa_enviada_centavos = Math.round(tarifa_num * 100);
+    }
+
+    if (tramos_con_monto > 0 && suma_tramos_centavos > 0) {
+      if (suma_tramos_centavos > TARIFA_MAXIMA_RECORRIDO_BS * 100) {
+        throw new BadRequestException(
+          `La suma de los tramos individuales (Bs ${(suma_tramos_centavos / 100).toFixed(2)}) excede el límite máximo permitido de Bs ${TARIFA_MAXIMA_RECORRIDO_BS.toFixed(2)}.`,
+        );
+      }
+      if (
+        tarifa_enviada_centavos !== null &&
+        Math.abs(tarifa_enviada_centavos - suma_tramos_centavos) > 1
+      ) {
+        throw new BadRequestException(
+          `La tarifa declarada (Bs ${(tarifa_enviada_centavos / 100).toFixed(2)}) no coincide con la suma de los tramos individuales (Bs ${(suma_tramos_centavos / 100).toFixed(2)}).`,
+        );
+      }
+      return {
+        tarifa_final: suma_tramos_centavos / 100,
+        detalle_tramos_str,
+      };
+    }
+
+    if (tarifa_enviada_centavos === null || tarifa_enviada_centavos < 1) {
+      throw new BadRequestException(
+        'Debe especificar una tarifa válida mayor a Bs 0.00 o los montos por tramo en detalle_tramos_json.',
+      );
+    }
+
+    return {
+      tarifa_final: tarifa_enviada_centavos / 100,
+      detalle_tramos_str,
+    };
+  }
+
   async agregarRecorrido(dto: AgregarRecorridoDto): Promise<Recorrido> {
     const tipo_actividad_crudo = dto.tipo_actividad || dto.tipoActividad || 'practicas';
     if (!esActividadReembolsablePasaje(tipo_actividad_crudo)) {
@@ -320,6 +432,8 @@ export class PasajesServicio {
         'Los pasajes de Escuela de Líderes no son reembolsables. Solo se reconocen Prácticas Pre Profesionales o Acciones de Servicio.',
       );
     }
+
+    const { tarifa_final, detalle_tramos_str } = this.resolverTarifaYDetalleTramos(dto);
 
     const becario_id_real = await this.resolverBecarioId(dto.becario_id || 0);
 
@@ -374,7 +488,7 @@ export class PasajesServicio {
       tramo: dto.tramo,
       origen: dto.origen,
       destino: dto.destino,
-      tarifa: Number(dto.tarifa),
+      tarifa: tarifa_final,
       tipo_actividad: tipo_actividad_crudo,
       apoyo_realizado: apoyo_crudo || undefined,
       lat_origen: dto.lat_origen ?? dto.latOrigen,
@@ -383,7 +497,7 @@ export class PasajesServicio {
       lng_destino: dto.lng_destino ?? dto.lngDestino,
       calles_declaradas: calles_crudas || null,
       medio_transporte: dto.medio_transporte ?? dto.medioTransporte ?? null,
-      detalle_tramos_json: dto.detalle_tramos_json ?? dto.detalleTramosJson ?? null,
+      detalle_tramos_json: detalle_tramos_str,
     });
 
     await this.recorridoRepositorio.save(nuevo_recorrido);

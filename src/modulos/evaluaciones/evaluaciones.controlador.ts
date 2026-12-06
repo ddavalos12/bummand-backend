@@ -54,6 +54,7 @@ import { EntregaTareaLideres } from './entidades/entrega-tarea-lideres.entidad';
 import { JwtGuardia } from '../autenticacion/jwt.guardia';
 import { RolesGuardia } from '../autenticacion/roles.guardia';
 import { Roles } from '../autenticacion/roles.decorador';
+import { Public } from '../autenticacion/publico.decorador';
 import { UsuarioActual } from '../autenticacion/usuario-actual.decorador';
 import { Rol, Usuario } from '../usuarios/entidades/usuario.entidad';
 
@@ -248,15 +249,16 @@ export class EvaluacionesControlador {
     return this.evaluaciones_servicio.obtenerMiQrModulo3(usuario);
   }
 
-  @Roles(Rol.SUPERVISOR, Rol.ADMINISTRADOR)
+  @Public()
   @Get('modulo-3/validar-qr')
   @ApiOperation({
-    summary: 'Validar QR del becario y abrir evaluación exclusiva para Mentor/Supervisor',
-    description: 'Verifica la firma del QR, comprueba la asignación del supervisor autenticado y retorna los datos para evaluar.',
+    summary: 'Validar QR del becario y abrir evaluación del Mentor (Módulo 3)',
+    description:
+      'Verifica la firma HMAC-SHA256 y expiración del token QR. Funciona sin sesión (escaneo directo del mentor desde el celular) o con sesión autenticada de Mentor/Administrador, retornando los datos del becario, periodo y cuestionario del Módulo 3.',
   })
   validarQrMentor(
     @Query('becario_id', ParseIntPipe) becarioId: number,
-    @UsuarioActual() usuario: Usuario,
+    @UsuarioActual() usuario?: Usuario,
     @Query('token') token?: string,
     @Query('periodo_id') periodo_id?: number,
   ) {
@@ -307,14 +309,16 @@ export class EvaluacionesControlador {
         );
   }
 
-  @Roles(Rol.SUPERVISOR, Rol.ADMINISTRADOR)
+  @Public()
   @Post('receptor/mentor-qr')
   @ApiOperation({
-    summary: 'Receptor exclusivo para Mentor/Supervisor de evaluación Módulo 3',
-    description: 'Registra o actualiza la evaluación de prácticas/mentor únicamente desde una sesión autenticada de Mentor o Administrador.',
+    summary: 'Receptor de evaluación del Mentor/Supervisor (Módulo 3) por QR público o sesión',
+    description:
+      'Registra la evaluación de prácticas/mentor validando estrictamente el token HMAC-SHA256 del QR (permite envío directo sin inicio de sesión tras escanear el QR o desde sesión de Mentor/Administrador, bloqueando duplicados en el mismo periodo).',
   })
   @ApiResponse({ status: 201, description: 'Evaluación del mentor procesada con éxito.', type: Evaluacion })
-  @ApiResponse({ status: 403, description: 'Prohibido: los becarios no pueden llenar ni enviar la Evaluación del Mentor.' })
+  @ApiResponse({ status: 403, description: 'Prohibido: token QR inválido/expirado o intento de envío desde cuenta de becario.' })
+  @ApiResponse({ status: 409, description: 'Conflicto: la evaluación del Módulo 3 ya fue registrada en este periodo.' })
   procesarReceptorMentorQr(
     @Body() dto: ReceptorMentorQrDto,
     @UsuarioActual() usuario?: Usuario,

@@ -1,6 +1,9 @@
 import { Test, TestingModule } from '@nestjs/testing';
+import { Reflector } from '@nestjs/core';
 import { EvaluacionesControlador } from './evaluaciones.controlador';
 import { EvaluacionesServicio } from './evaluaciones.servicio';
+import { ES_PUBLICO_KEY } from '../autenticacion/publico.decorador';
+import { RolesGuardia } from '../autenticacion/roles.guardia';
 
 describe('EvaluacionesControlador', () => {
   let controller: EvaluacionesControlador;
@@ -135,5 +138,29 @@ describe('EvaluacionesControlador', () => {
     const resultado = await controller.revisarEntregaLideres(1, dto, usuario);
     expect(resultado).toBeDefined();
     expect(servicio_mock.revisarEntregaEscuelaLideres).toHaveBeenCalledWith(1, dto, usuario);
+  });
+
+  it('marca validarQrMentor y procesarReceptorMentorQr como @Public() para permitir acceso directo sin JWT', () => {
+    const reflector = new Reflector();
+    const roles_guardia = new RolesGuardia(reflector);
+
+    const es_validar_publico = reflector.getAllAndOverride<boolean>(ES_PUBLICO_KEY, [
+      EvaluacionesControlador.prototype.validarQrMentor,
+      EvaluacionesControlador,
+    ]);
+    const es_receptor_publico = reflector.getAllAndOverride<boolean>(ES_PUBLICO_KEY, [
+      EvaluacionesControlador.prototype.procesarReceptorMentorQr,
+      EvaluacionesControlador,
+    ]);
+
+    expect(es_validar_publico).toBe(true);
+    expect(es_receptor_publico).toBe(true);
+
+    const ctx_simulado = {
+      getHandler: () => EvaluacionesControlador.prototype.validarQrMentor,
+      getClass: () => EvaluacionesControlador,
+      switchToHttp: () => ({ getRequest: () => ({}) }),
+    } as any;
+    expect(roles_guardia.canActivate(ctx_simulado)).toBe(true);
   });
 });

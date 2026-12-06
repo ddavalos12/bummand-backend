@@ -126,12 +126,12 @@ export class ReceptorMentorQrDto {
 
   @ApiPropertyOptional({
     example: 'perfil_supervisor',
-    description: 'Modalidad de llenado: perfil_supervisor o celular_estudiante',
-    enum: ['perfil_supervisor', 'celular_estudiante'],
+    description: 'Modalidad de llenado: perfil_supervisor, celular_estudiante o qr_publico',
+    enum: ['perfil_supervisor', 'celular_estudiante', 'qr_publico'],
   })
   @IsOptional()
   @IsString()
-  modalidad_llenado?: 'perfil_supervisor' | 'celular_estudiante';
+  modalidad_llenado?: 'perfil_supervisor' | 'celular_estudiante' | 'qr_publico';
 
   @ApiPropertyOptional({
     example: '849201',
