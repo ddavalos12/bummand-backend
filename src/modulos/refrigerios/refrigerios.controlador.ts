@@ -25,6 +25,7 @@ import {
   RespuestaMiTurno,
 } from './refrigerios.servicio';
 import { CrearRefrigerioDto } from './dtos/crear-refrigerio.dto';
+import { DesignarDuplaDto } from './dtos/designar-dupla.dto';
 import { ActualizarRefrigerioDto } from './dtos/actualizar-refrigerio.dto';
 import { RendirRefrigerioDto } from './dtos/rendir-refrigerio.dto';
 import { RevisarSupervisorDto } from './dtos/revisar-supervisor.dto';
@@ -53,25 +54,44 @@ export class RefrigeriosControlador {
   })
   @ApiResponse({ status: 200, description: 'Estado del turno del usuario autenticado.' })
   obtenerMiTurno(@UsuarioActual() usuario: Usuario): Promise<RespuestaMiTurno> {
-    return this.refrigerios_servicio.obtenerMiTurno(usuario.id);
+    return this.refrigerios_servicio.obtenerMiTurno(usuario.id, usuario);
+  }
+
+  @Post('designar-dupla')
+  @Roles(Rol.ADMINISTRADOR, Rol.SUPERVISOR)
+  @ApiOperation({
+    summary: 'Designar dupla de becarios encargada de un viernes (solo Administración/Supervisión)',
+    description:
+      'Asigna a dos becarios distintos la responsabilidad del refrigerio de una fecha en estado sorteado_programado, habilitándoles el registro y rendición exclusiva en la app.',
+  })
+  @ApiResponse({ status: 201, description: 'Dupla designada exitosamente.', type: Refrigerio })
+  designarDupla(
+    @Body() dto: DesignarDuplaDto,
+    @UsuarioActual() usuario?: Usuario,
+  ): Promise<Refrigerio> {
+    return this.refrigerios_servicio.designarDupla(dto, usuario);
   }
 
   @Post()
-  @Roles(Rol.ADMINISTRADOR, Rol.SUPERVISOR, Rol.BECARIO)
+  @Roles(Rol.ADMINISTRADOR, Rol.SUPERVISOR)
   @ApiOperation({
-    summary: 'Registrar nueva rendición o suministro de refrigerio',
-    description: 'Registra los gastos y distribución de raciones para eventos o sedes operativas.',
+    summary: 'Registrar o programar suministro de refrigerio (solo Administración/Supervisión)',
+    description: 'Crea un registro institucional atribuyendo la responsabilidad operativa a la dupla de becarios designada.',
   })
   @ApiResponse({ status: 201, description: 'Refrigerio registrado exitosamente.', type: Refrigerio })
-  crear(@Body() dto: CrearRefrigerioDto): Promise<Refrigerio> {
-    return this.refrigerios_servicio.crear(dto);
+  crear(
+    @Body() dto: CrearRefrigerioDto,
+    @UsuarioActual() usuario?: Usuario,
+  ): Promise<Refrigerio> {
+    return this.refrigerios_servicio.crear(dto, usuario);
   }
 
   @Get()
   @Roles(Rol.ADMINISTRADOR, Rol.SUPERVISOR, Rol.BECARIO)
   @ApiOperation({
     summary: 'Listar registros de refrigerios institucionales',
-    description: 'Retorna el catálogo completo o filtrado por intervalo de fechas para auditoría.',
+    description:
+      'Administración y Supervisión visualizan el historial completo; los becarios visualizan únicamente los registros donde integran la dupla designada.',
   })
   @ApiQuery({ name: 'fecha_inicio', required: false, description: 'Fecha de inicio (YYYY-MM-DD)' })
   @ApiQuery({ name: 'fecha_fin', required: false, description: 'Fecha de fin (YYYY-MM-DD)' })
@@ -79,8 +99,9 @@ export class RefrigeriosControlador {
   listar(
     @Query('fecha_inicio') fecha_inicio?: string,
     @Query('fecha_fin') fecha_fin?: string,
+    @UsuarioActual() usuario?: Usuario,
   ): Promise<Refrigerio[]> {
-    return this.refrigerios_servicio.listar({ fecha_inicio, fecha_fin });
+    return this.refrigerios_servicio.listar({ fecha_inicio, fecha_fin }, usuario);
   }
 
   @Get('planilla-reposicion/:id')
@@ -93,8 +114,9 @@ export class RefrigeriosControlador {
   @ApiResponse({ status: 200, description: 'Planilla de reposición emitida satisfactoriamente.' })
   generarPlanillaReposicion(
     @Param('id', ParseIntPipe) id: number,
+    @UsuarioActual() usuario?: Usuario,
   ): Promise<PlanillaReposicionRefrigerio> {
-    return this.refrigerios_servicio.generarPlanillaReposicion(id);
+    return this.refrigerios_servicio.generarPlanillaReposicion(id, usuario);
   }
 
   @Patch(':id/rendir')
@@ -109,8 +131,9 @@ export class RefrigeriosControlador {
   rendirRefrigerio(
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: RendirRefrigerioDto,
+    @UsuarioActual() usuario?: Usuario,
   ): Promise<Refrigerio> {
-    return this.refrigerios_servicio.rendirRefrigerio(id, dto);
+    return this.refrigerios_servicio.rendirRefrigerio(id, dto, usuario);
   }
 
   @Patch(':id/confirmar-recojo')
@@ -171,8 +194,11 @@ export class RefrigeriosControlador {
   })
   @ApiParam({ name: 'id', description: 'Identificador del refrigerio', type: Number, example: 1 })
   @ApiResponse({ status: 200, description: 'Detalle del refrigerio.', type: Refrigerio })
-  obtenerPorId(@Param('id', ParseIntPipe) id: number): Promise<Refrigerio> {
-    return this.refrigerios_servicio.obtenerPorId(id);
+  obtenerPorId(
+    @Param('id', ParseIntPipe) id: number,
+    @UsuarioActual() usuario?: Usuario,
+  ): Promise<Refrigerio> {
+    return this.refrigerios_servicio.obtenerPorId(id, usuario);
   }
 
   @Put(':id')

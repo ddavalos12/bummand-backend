@@ -1,8 +1,16 @@
-import { Injectable, NotFoundException, BadRequestException, Optional, OnModuleInit } from '@nestjs/common';
+import {
+  Injectable,
+  NotFoundException,
+  BadRequestException,
+  ForbiddenException,
+  Optional,
+  OnModuleInit,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, Between, LessThanOrEqual, MoreThanOrEqual } from 'typeorm';
 import { Refrigerio, DetalleIngredienteRefrigerio } from './entidades/refrigerio.entidad';
 import { CrearRefrigerioDto } from './dtos/crear-refrigerio.dto';
+import { DesignarDuplaDto } from './dtos/designar-dupla.dto';
 import { ActualizarRefrigerioDto } from './dtos/actualizar-refrigerio.dto';
 import { RendirRefrigerioDto } from './dtos/rendir-refrigerio.dto';
 import { RevisarSupervisorDto } from './dtos/revisar-supervisor.dto';
@@ -251,7 +259,166 @@ export class RefrigeriosServicio implements OnModuleInit {
     }
   }
 
-  async crear(dto: CrearRefrigerioDto): Promise<Refrigerio> {
+  private async resolverBecarioPorUsuario(usuario_id: number): Promise<Becario | null> {
+    if (!this.becario_repo) return null;
+    return this.becario_repo.findOne({ where: { usuario_id } });
+  }
+
+  private esBecarioParteDeDupla(refrigerio: Refrigerio, becario_id: number): boolean {
+    const id_objetivo = Number(becario_id);
+    return (
+      Number(refrigerio.becario_encargado_1_id) === id_objetivo ||
+      Number(refrigerio.becario_encargado_2_id) === id_objetivo ||
+      Number(refrigerio.becario_id) === id_objetivo
+    );
+  }
+
+  private async resolverIntegranteDupla(
+    becario_id?: number | null,
+    nombre_actual?: string | null,
+  ): Promise<{ becario: Becario | null; nombre: string | null }> {
+    const nombre_limpio = nombre_actual?.trim() || null;
+    if (!becario_id || !this.becario_repo) {
+      return { becario: null, nombre: nombre_limpio };
+    }
+    const becario = await this.becario_repo.findOne({ where: { id: becario_id } });
+    return {
+      becario,
+      nombre: nombre_limpio || becario?.nombre || null,
+    };
+  }
+
+  private async resolverResponsableIdInstitucional(
+    becario_1?: Becario | null,
+    becario_2?: Becario | null,
+    dto_responsable_id?: number,
+  ): Promise<number> {
+    if (becario_1?.usuario_id) return becario_1.usuario_id;
+    if (becario_2?.usuario_id) return becario_2.usuario_id;
+    if (dto_responsable_id) return dto_responsable_id;
+    if (this.usuario_repo) {
+      const admin = await this.usuario_repo.findOne({ where: { rol: Rol.ADMINISTRADOR } });
+      if (admin) return admin.id;
+    }
+    return 1;
+  }
+
+  private construirDetalleObservaciones(
+    observacion_base: string | null,
+    sede?: string,
+    sede_nombre?: string,
+    bloque?: string,
+  ): string | null {
+    const partes_lugar = [sede || sede_nombre, bloque].filter((v) => Boolean(v && v.trim()));
+    if (partes_lugar.length === 0) return observacion_base;
+    const detalle_lugar = partes_lugar.join(' - ');
+    return observacion_base ? `${observacion_base} (${detalle_lugar})` : detalle_lugar;
+  }
+
+  async designarDupla(dto: DesignarDuplaDto, usuario?: Usuario): Promise<Refrigerio> {
+    if (usuario?.rol === Rol.BECARIO) {
+      throw new ForbiddenException(
+        'Solo Administración o Supervisión puede designar la dupla encargada de refrigerios.',
+      );
+    }
+
+    if (Number(dto.becario_encargado_1_id) === Number(dto.becario_encargado_2_id)) {
+      throw new BadRequestException(
+        'Los dos integrantes de la dupla encargada deben ser becarios distintos.',
+      );
+    }
+
+    const [{ becario: b1, nombre: enc_1_nombre }, { becario: b2, nombre: enc_2_nombre }] =
+      await Promise.all([
+        this.resolverIntegranteDupla(dto.becario_encargado_1_id),
+        this.resolverIntegranteDupla(dto.becario_encargado_2_id),
+      ]);
+
+    if (this.becario_repo && (!b1 || !b2)) {
+      throw new NotFoundException('Uno o ambos becarios seleccionados para la dupla no existen.');
+    }
+
+    const conteo_becarios =
+      dto.cantidad_raciones === undefined && typeof this.becario_repo?.count === 'function'
+        ? await this.becario_repo.count().catch(() => 0)
+        : 0;
+    const raciones_ref =
+      dto.cantidad_raciones !== undefined && Number(dto.cantidad_raciones) > 0
+        ? Number(dto.cantidad_raciones)
+        : conteo_becarios > 0
+          ? conteo_becarios
+          : 23;
+
+    const resp_id = await this.resolverResponsableIdInstitucional(b1, b2);
+    const nombre_1 = enc_1_nombre || `Becario #${dto.becario_encargado_1_id}`;
+    const nombre_2 = enc_2_nombre || `Becario #${dto.becario_encargado_2_id}`;
+    const obs = this.construirDetalleObservaciones(dto.observaciones?.trim() || null, dto.sede);
+
+    const nuevo_turno = this.refrigerio_repo.create({
+      fecha: new Date(dto.fecha),
+      descripcion:
+        dto.descripcion?.trim() ||
+        'Turno de refrigerio asignado a dupla de becarios (pendiente de rendición)',
+      cantidad_raciones: raciones_ref,
+      costo_unitario_bs: 0,
+      costo_total_bs: 0,
+      presupuesto_referencial_bs: Number((raciones_ref * COSTO_RACION_POR_PERSONA_BS).toFixed(2)),
+      porcentaje_devolucion: 100.0,
+      monto_devolucion_bs: 0,
+      responsable_id: resp_id,
+      responsable_entrega: dto.responsable_entrega?.trim() || 'Coordinación General BUMAND',
+      observaciones: obs,
+      becario_encargado_1_id: dto.becario_encargado_1_id,
+      becario_encargado_1_nombre: nombre_1,
+      becario_encargado_2_id: dto.becario_encargado_2_id,
+      becario_encargado_2_nombre: nombre_2,
+      becario_id: dto.becario_encargado_1_id,
+      becario_nombre: `${nombre_1} y ${nombre_2}`,
+      modalidad_preparacion: 'cocina_diaconia',
+      estado_reposicion: 'sorteado_programado',
+    });
+
+    const guardado = await this.refrigerio_repo.save(nuevo_turno);
+
+    if (this.notificaciones_servicio) {
+      const pares = [
+        { becario: b1, companero: nombre_2 },
+        { becario: b2, companero: nombre_1 },
+      ];
+      for (const par of pares) {
+        if (par.becario?.usuario_id) {
+          await this.notificaciones_servicio
+            .crear({
+              usuario_id: par.becario.usuario_id,
+              tipo: 'refrigerio_designado',
+              mensaje: `Fuiste designado junto a ${par.companero} para encargarte del refrigerio del viernes ${dto.fecha}. Ingresa a Mis Refrigerios para registrar y rendir el menú e insumos.`,
+            })
+            .catch(() => undefined);
+        }
+      }
+    }
+
+    this.tiempo_real_gateway?.notificarRefrigerio({ accion: 'creado', refrigerio: guardado });
+    return guardado;
+  }
+
+  async crear(dto: CrearRefrigerioDto, usuario?: Usuario): Promise<Refrigerio> {
+    if (usuario?.rol === Rol.BECARIO) {
+      throw new ForbiddenException(
+        'Solo Administración o Supervisión puede crear turnos de refrigerio; los becarios designados deben rendir el turno asignado a su dupla.',
+      );
+    }
+
+    if (
+      dto.becario_encargado_1_id &&
+      dto.becario_encargado_2_id &&
+      Number(dto.becario_encargado_1_id) === Number(dto.becario_encargado_2_id)
+    ) {
+      throw new BadRequestException(
+        'Los dos integrantes de la dupla encargada deben ser becarios distintos.',
+      );
+    }
+
     const conteo_becarios =
       dto.cantidad_raciones === undefined && typeof this.becario_repo?.count === 'function'
         ? await this.becario_repo.count().catch(() => 0)
@@ -302,17 +469,15 @@ export class RefrigeriosServicio implements OnModuleInit {
       dto.menu_descripcion ||
       'Viernes Formativo - Escuela de Líderes';
 
-    let obs = dto.observaciones ?? dto.menu_descripcion ?? null;
-    if (dto.sede || dto.sede_nombre || dto.bloque) {
-      const detalle_lugar = [dto.sede || dto.sede_nombre, dto.bloque].filter(Boolean).join(' - ');
-      obs = obs ? `${obs} (${detalle_lugar})` : detalle_lugar;
-    }
+    const obs = this.construirDetalleObservaciones(
+      dto.observaciones ?? dto.menu_descripcion ?? null,
+      dto.sede,
+      dto.sede_nombre,
+      dto.bloque,
+    );
 
-    let resp_id = dto.responsable_id || 1;
-    if (this.usuario_repo && !dto.responsable_id) {
-      const admin = await this.usuario_repo.findOne({ where: { rol: Rol.ADMINISTRADOR } });
-      if (admin) resp_id = admin.id;
-    }
+    const enc_1_id = dto.becario_encargado_1_id || dto.becario_id || null;
+    const enc_2_id = dto.becario_encargado_2_id || null;
 
     let enc_1_nombre = dto.becario_encargado_1_nombre?.trim() || null;
     let enc_2_nombre = dto.becario_encargado_2_nombre?.trim() || null;
@@ -324,6 +489,17 @@ export class RefrigeriosServicio implements OnModuleInit {
     if (!enc_1_nombre && dto.becario_nombre) {
       enc_1_nombre = dto.becario_nombre.trim();
     }
+
+    const [{ becario: b1, nombre: nombre_resuelto_1 }, { becario: b2, nombre: nombre_resuelto_2 }] =
+      await Promise.all([
+        this.resolverIntegranteDupla(enc_1_id, enc_1_nombre),
+        this.resolverIntegranteDupla(enc_2_id, enc_2_nombre),
+      ]);
+
+    enc_1_nombre = nombre_resuelto_1;
+    enc_2_nombre = nombre_resuelto_2;
+
+    const resp_id = await this.resolverResponsableIdInstitucional(b1, b2, dto.responsable_id);
 
     const nuevo_refrigerio = this.refrigerio_repo.create({
       fecha: new Date(dto.fecha),
@@ -337,13 +513,13 @@ export class RefrigeriosServicio implements OnModuleInit {
       porcentaje_devolucion: porcentaje_dev,
       monto_devolucion_bs: monto_dev,
       responsable_id: resp_id,
-      responsable_entrega: dto.responsable_entrega || 'Coordinación General BUMAND',
+      responsable_entrega: dto.responsable_entrega?.trim() || 'Coordinación General BUMAND',
       observaciones: obs,
-      becario_encargado_1_id: dto.becario_encargado_1_id || dto.becario_id || null,
+      becario_encargado_1_id: enc_1_id,
       becario_encargado_1_nombre: enc_1_nombre,
-      becario_encargado_2_id: dto.becario_encargado_2_id || null,
+      becario_encargado_2_id: enc_2_id,
       becario_encargado_2_nombre: enc_2_nombre,
-      becario_id: dto.becario_encargado_1_id || dto.becario_id || null,
+      becario_id: enc_1_id,
       becario_nombre:
         dto.becario_nombre ||
         (enc_1_nombre && enc_2_nombre
@@ -362,7 +538,10 @@ export class RefrigeriosServicio implements OnModuleInit {
     return guardado;
   }
 
-  async listar(filtros?: { fecha_inicio?: string; fecha_fin?: string }): Promise<Refrigerio[]> {
+  async listar(
+    filtros?: { fecha_inicio?: string; fecha_fin?: string },
+    usuario?: Usuario,
+  ): Promise<Refrigerio[]> {
     const where: Record<string, unknown> = {};
 
     if (filtros?.fecha_inicio && filtros?.fecha_fin) {
@@ -371,6 +550,26 @@ export class RefrigeriosServicio implements OnModuleInit {
       where.fecha = MoreThanOrEqual(new Date(filtros.fecha_inicio));
     } else if (filtros?.fecha_fin) {
       where.fecha = LessThanOrEqual(new Date(filtros.fecha_fin));
+    }
+
+    if (usuario?.rol === Rol.BECARIO) {
+      const becario = await this.resolverBecarioPorUsuario(usuario.id);
+      if (!becario) {
+        return [];
+      }
+      return this.refrigerio_repo.find({
+        where: [
+          { ...where, becario_encargado_1_id: becario.id },
+          { ...where, becario_encargado_2_id: becario.id },
+          { ...where, becario_id: becario.id },
+        ],
+        relations: {
+          responsable: true,
+          evento: true,
+          lugar_practica: true,
+        },
+        order: { fecha: 'DESC', id: 'DESC' },
+      });
     }
 
     return this.refrigerio_repo.find({
@@ -389,20 +588,20 @@ export class RefrigeriosServicio implements OnModuleInit {
     dto: ConfirmarRecojoDto,
     usuario?: Usuario,
   ): Promise<Refrigerio> {
-    const refrigerio = await this.obtenerPorId(id);
+    const refrigerio = await this.obtenerPorId(id, usuario);
 
     let becario_id = dto.becario_id;
     let nombre_becario = dto.nombre_becario;
 
-    if (!becario_id && usuario) {
-      if (usuario.rol === Rol.BECARIO && this.becario_repo) {
-        const b = await this.becario_repo.findOne({ where: { usuario_id: usuario.id } });
-        if (b) {
-          becario_id = b.id;
-          nombre_becario = nombre_becario || b.nombre || usuario.nombre;
+    if (usuario) {
+      if (usuario.rol === Rol.BECARIO) {
+        const b = await this.resolverBecarioPorUsuario(usuario.id);
+        if (!b) {
+          throw new ForbiddenException('Tu cuenta de usuario no está vinculada a un becario activo.');
         }
-      }
-      if (!becario_id) {
+        becario_id = b.id;
+        nombre_becario = b.nombre || usuario.nombre;
+      } else if (!becario_id) {
         becario_id = usuario.id;
         nombre_becario = nombre_becario || usuario.nombre;
       }
@@ -437,10 +636,12 @@ export class RefrigeriosServicio implements OnModuleInit {
 
     refrigerio.firmas_conformidad = firmas;
 
-    return this.refrigerio_repo.save(refrigerio);
+    const guardado = await this.refrigerio_repo.save(refrigerio);
+    this.tiempo_real_gateway?.notificarRefrigerio({ accion: 'actualizado', refrigerio: guardado });
+    return guardado;
   }
 
-  async obtenerPorId(id: number): Promise<Refrigerio> {
+  async obtenerPorId(id: number, usuario?: Usuario): Promise<Refrigerio> {
     const refrigerio = await this.refrigerio_repo.findOne({
       where: { id },
       relations: {
@@ -452,6 +653,15 @@ export class RefrigeriosServicio implements OnModuleInit {
 
     if (!refrigerio) {
       throw new NotFoundException(`Refrigerio con ID ${id} no encontrado`);
+    }
+
+    if (usuario?.rol === Rol.BECARIO) {
+      const becario = await this.resolverBecarioPorUsuario(usuario.id);
+      if (!becario || !this.esBecarioParteDeDupla(refrigerio, becario.id)) {
+        throw new ForbiddenException(
+          'Solo los becarios de la dupla designada para este viernes pueden acceder a este registro.',
+        );
+      }
     }
 
     return refrigerio;
@@ -520,7 +730,9 @@ export class RefrigeriosServicio implements OnModuleInit {
     if (dto.observaciones !== undefined) refrigerio.observaciones = dto.observaciones ?? null;
     if (dto.firmas_conformidad !== undefined) refrigerio.firmas_conformidad = dto.firmas_conformidad || null;
 
-    return this.refrigerio_repo.save(refrigerio);
+    const guardado = await this.refrigerio_repo.save(refrigerio);
+    this.tiempo_real_gateway?.notificarRefrigerio({ accion: 'actualizado', refrigerio: guardado });
+    return guardado;
   }
 
   async eliminar(id: number): Promise<{ mensaje: string }> {
@@ -530,27 +742,31 @@ export class RefrigeriosServicio implements OnModuleInit {
     return { mensaje: `Refrigerio con ID ${id} eliminado satisfactoriamente` };
   }
 
-  async obtenerMiTurno(usuario_id: number): Promise<RespuestaMiTurno> {
-    let becario_id: number | null = null;
+  async obtenerMiTurno(usuario_id: number, usuario?: Usuario): Promise<RespuestaMiTurno> {
+    const respuesta_vacia: RespuestaMiTurno = {
+      es_encargado: false,
+      refrigerio_activo: null,
+      companero_dupla: null,
+      estado_reposicion: null,
+      monto_devolucion_bs: 0,
+      porcentaje_devolucion: 100,
+      receptor_devolucion: null,
+    };
 
-    if (this.becario_repo) {
-      const becario = await this.becario_repo.findOne({
-        where: { usuario_id },
-      });
-      if (becario) {
-        becario_id = becario.id;
-      }
+    if (usuario && usuario.rol !== Rol.BECARIO) {
+      return respuesta_vacia;
     }
 
-    if (!becario_id) {
-      becario_id = usuario_id;
+    const becario = await this.resolverBecarioPorUsuario(usuario_id);
+    if (!becario) {
+      return respuesta_vacia;
     }
 
-    const refrigerio = await this.refrigerio_repo.findOne({
+    const candidatos = await this.refrigerio_repo.find({
       where: [
-        { becario_encargado_1_id: becario_id },
-        { becario_encargado_2_id: becario_id },
-        { becario_id: becario_id },
+        { becario_encargado_1_id: becario.id },
+        { becario_encargado_2_id: becario.id },
+        { becario_id: becario.id },
       ],
       order: { fecha: 'DESC', id: 'DESC' },
       relations: {
@@ -559,25 +775,30 @@ export class RefrigeriosServicio implements OnModuleInit {
       },
     });
 
+    const prioridades = ['sorteado_programado', 'rendido_pendiente', 'revisado_supervisor'];
+    let refrigerio: Refrigerio | null = null;
+    for (const estado of prioridades) {
+      const encontrado = candidatos.find((c) => c.estado_reposicion === estado);
+      if (encontrado) {
+        refrigerio = encontrado;
+        break;
+      }
+    }
+    if (!refrigerio && candidatos.length > 0) {
+      refrigerio = candidatos[0];
+    }
+
     if (!refrigerio) {
-      return {
-        es_encargado: false,
-        refrigerio_activo: null,
-        companero_dupla: null,
-        estado_reposicion: null,
-        monto_devolucion_bs: 0,
-        porcentaje_devolucion: 100,
-        receptor_devolucion: null,
-      };
+      return respuesta_vacia;
     }
 
     let companero: { id: number; nombre: string } | null = null;
-    if (refrigerio.becario_encargado_1_id === becario_id && refrigerio.becario_encargado_2_id) {
+    if (refrigerio.becario_encargado_1_id === becario.id && refrigerio.becario_encargado_2_id) {
       companero = {
         id: refrigerio.becario_encargado_2_id,
         nombre: refrigerio.becario_encargado_2_nombre || `Becario #${refrigerio.becario_encargado_2_id}`,
       };
-    } else if (refrigerio.becario_encargado_2_id === becario_id && refrigerio.becario_encargado_1_id) {
+    } else if (refrigerio.becario_encargado_2_id === becario.id && refrigerio.becario_encargado_1_id) {
       companero = {
         id: refrigerio.becario_encargado_1_id,
         nombre: refrigerio.becario_encargado_1_nombre || `Becario #${refrigerio.becario_encargado_1_id}`,
@@ -588,7 +809,7 @@ export class RefrigeriosServicio implements OnModuleInit {
       ? {
           id: refrigerio.becario_receptor_devolucion_id,
           nombre: refrigerio.becario_receptor_devolucion_nombre,
-          es_uno_mismo: refrigerio.becario_receptor_devolucion_id === becario_id,
+          es_uno_mismo: refrigerio.becario_receptor_devolucion_id === becario.id,
         }
       : null;
 
@@ -606,11 +827,22 @@ export class RefrigeriosServicio implements OnModuleInit {
   async rendirRefrigerio(
     id: number,
     dto: RendirRefrigerioDto,
+    usuario?: Usuario,
   ): Promise<Refrigerio> {
-    const refrigerio = await this.obtenerPorId(id);
+    const refrigerio = await this.obtenerPorId(id, usuario);
 
-    if (dto.descripcion) {
-      refrigerio.descripcion = dto.descripcion;
+    if (usuario?.rol === Rol.BECARIO) {
+      if (refrigerio.estado_reposicion === 'aprobado_administracion') {
+        throw new BadRequestException(
+          'Este refrigerio ya fue aprobado y desembolsado por Administración; no puede modificarse.',
+        );
+      }
+      refrigerio.responsable_id = usuario.id;
+    }
+
+    const menu_texto = dto.descripcion?.trim() || dto.menu_detalle?.trim();
+    if (menu_texto) {
+      refrigerio.descripcion = menu_texto;
     }
     refrigerio.modalidad_preparacion = dto.modalidad_preparacion || refrigerio.modalidad_preparacion || 'general';
     refrigerio.detalle_ingredientes = dto.detalle_ingredientes || null;
@@ -645,15 +877,31 @@ export class RefrigeriosServicio implements OnModuleInit {
 
     refrigerio.porcentaje_devolucion = 100.0;
     refrigerio.monto_devolucion_bs = refrigerio.costo_total_bs;
-    if (dto.responsable_entrega !== undefined) {
-      refrigerio.responsable_entrega = dto.responsable_entrega || 'Coordinación General BUMAND';
+    if (dto.responsable_entrega !== undefined && dto.responsable_entrega.trim()) {
+      refrigerio.responsable_entrega = dto.responsable_entrega.trim();
+    } else if (!refrigerio.responsable_entrega) {
+      refrigerio.responsable_entrega = 'Coordinación General BUMAND';
     }
     if (dto.observaciones !== undefined) {
-      refrigerio.observaciones = dto.observaciones ?? null;
+      refrigerio.observaciones = this.construirDetalleObservaciones(
+        dto.observaciones ?? null,
+        dto.sede,
+        dto.sede_nombre,
+        dto.bloque,
+      );
+    } else if (dto.sede || dto.sede_nombre || dto.bloque) {
+      refrigerio.observaciones = this.construirDetalleObservaciones(
+        refrigerio.observaciones ?? null,
+        dto.sede,
+        dto.sede_nombre,
+        dto.bloque,
+      );
     }
     refrigerio.estado_reposicion = 'rendido_pendiente';
 
-    return this.refrigerio_repo.save(refrigerio);
+    const guardado = await this.refrigerio_repo.save(refrigerio);
+    this.tiempo_real_gateway?.notificarRefrigerio({ accion: 'rendido', refrigerio: guardado });
+    return guardado;
   }
 
   async revisarSupervisor(
@@ -669,7 +917,9 @@ export class RefrigeriosServicio implements OnModuleInit {
     refrigerio.observacion_supervisor =
       dto.observacion || 'Rendición de insumos revisada y conforme por Supervisor';
 
-    return this.refrigerio_repo.save(refrigerio);
+    const guardado = await this.refrigerio_repo.save(refrigerio);
+    this.tiempo_real_gateway?.notificarRefrigerio({ accion: 'actualizado', refrigerio: guardado });
+    return guardado;
   }
 
   async aprobarAdministracion(
@@ -738,15 +988,32 @@ export class RefrigeriosServicio implements OnModuleInit {
       }
     }
 
+    this.tiempo_real_gateway?.notificarRefrigerio({ accion: 'actualizado', refrigerio: guardado });
     return guardado;
   }
 
-  async generarPlanillaReposicion(id: number): Promise<PlanillaReposicionRefrigerio> {
-    const refrigerio = await this.obtenerPorId(id);
+  async generarPlanillaReposicion(
+    id: number,
+    usuario?: Usuario,
+  ): Promise<PlanillaReposicionRefrigerio> {
+    const refrigerio = await this.obtenerPorId(id, usuario);
 
     const firmas = Array.isArray(refrigerio.firmas_conformidad)
       ? refrigerio.firmas_conformidad
       : [];
+
+    const dupla_texto = [
+      refrigerio.becario_encargado_1_nombre || refrigerio.becario_nombre,
+      refrigerio.becario_encargado_2_nombre,
+    ]
+      .filter(Boolean)
+      .join(' y ');
+    const responsable_es_admin_o_supervisor =
+      refrigerio.responsable?.rol === Rol.ADMINISTRADOR ||
+      refrigerio.responsable?.rol === Rol.SUPERVISOR;
+    const nombre_responsable = responsable_es_admin_o_supervisor
+      ? dupla_texto || 'Dupla Designada'
+      : refrigerio.responsable?.nombre || dupla_texto || 'Responsable Asignado';
 
     return {
       codigo_formulario: `REP-REF-${refrigerio.id.toString().padStart(5, '0')}`,
@@ -779,7 +1046,7 @@ export class RefrigeriosServicio implements OnModuleInit {
       detalle_ingredientes: refrigerio.detalle_ingredientes || [],
       responsable: {
         id: refrigerio.responsable?.id || refrigerio.responsable_id,
-        nombre: refrigerio.responsable?.nombre || 'Responsable Asignado',
+        nombre: nombre_responsable,
         correo: refrigerio.responsable?.correo || 'diaconia@institucion.bo',
       },
       contexto_operativo: {

@@ -380,6 +380,7 @@ export class UsuariosServicio {
       correo_confirmado: usuario.correo_confirmado,
       created_at: usuario.created_at,
       correos_adicionales: usuario.correos_adicionales ?? [],
+      becario_id: becario_datos?.id ?? null,
       becario: becario_datos,
       ci: becario_datos?.ci ?? null,
       telefono: becario_datos?.telefono ?? null,

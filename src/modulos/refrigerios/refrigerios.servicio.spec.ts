@@ -1,10 +1,10 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
-import { NotFoundException, BadRequestException } from '@nestjs/common';
+import { NotFoundException, BadRequestException, ForbiddenException } from '@nestjs/common';
 import { RefrigeriosServicio } from './refrigerios.servicio';
 import { Refrigerio } from './entidades/refrigerio.entidad';
 import { Becario } from '../becarios/entidades/becario.entidad';
-import { Usuario } from '../usuarios/entidades/usuario.entidad';
+import { Rol, Usuario } from '../usuarios/entidades/usuario.entidad';
 import { NotificacionesServicio } from '../notificaciones/notificaciones.servicio';
 
 describe('RefrigeriosServicio', () => {
@@ -282,6 +282,117 @@ describe('RefrigeriosServicio', () => {
       expect(planilla.receptor_devolucion.nombre).toBe('Nilda Churata');
       expect(planilla.total_firmas).toBe(2);
       expect(planilla.estado_reposicion).toBe('aprobado_administracion');
+    });
+  });
+
+  describe('Restricciones de Dupla Designada y Atribución Institucional', () => {
+    it('debe rechazar designarDupla cuando se repite el mismo becario', async () => {
+      await expect(
+        servicio.designarDupla(
+          {
+            fecha: '2026-10-16',
+            becario_encargado_1_id: 1,
+            becario_encargado_2_id: 1,
+          },
+          { id: 99, rol: Rol.ADMINISTRADOR } as Usuario,
+        ),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('debe designar la dupla del viernes atribuyendo responsabilidad al becario y notificando a ambos', async () => {
+      becario_repo.findOne
+        .mockResolvedValueOnce({ id: 1, nombre: 'Nilda Churata', usuario_id: 11 })
+        .mockResolvedValueOnce({ id: 2, nombre: 'Joel Mamani', usuario_id: 12 });
+      becario_repo.count.mockResolvedValueOnce(23);
+
+      const res = await servicio.designarDupla(
+        {
+          fecha: '2026-10-16',
+          becario_encargado_1_id: 1,
+          becario_encargado_2_id: 2,
+          sede: 'Oficina Central El Alto',
+        },
+        { id: 99, nombre: 'Admin Central', rol: Rol.ADMINISTRADOR } as Usuario,
+      );
+
+      expect(res.estado_reposicion).toBe('sorteado_programado');
+      expect(res.costo_total_bs).toBe(0);
+      expect(res.monto_devolucion_bs).toBe(0);
+      expect(res.responsable_id).toBe(11);
+      expect(res.becario_encargado_1_nombre).toBe('Nilda Churata');
+      expect(res.becario_encargado_2_nombre).toBe('Joel Mamani');
+      expect(notificaciones_servicio.crear).toHaveBeenCalledTimes(2);
+    });
+
+    it('debe impedir que un becario cree registros globales mediante crear()', async () => {
+      await expect(
+        servicio.crear(
+          {
+            fecha: '2026-10-16',
+            descripcion: 'Registro no autorizado',
+          },
+          { id: 11, rol: Rol.BECARIO } as Usuario,
+        ),
+      ).rejects.toThrow(ForbiddenException);
+    });
+
+    it('debe filtrar listar() exclusivamente para la dupla cuando consulta un becario', async () => {
+      becario_repo.findOne.mockResolvedValueOnce({ id: 2, usuario_id: 12, nombre: 'Joel Mamani' });
+      refrigerio_repo.find.mockResolvedValueOnce([{ id: 10, becario_encargado_2_id: 2 }]);
+
+      const lista = await servicio.listar(undefined, { id: 12, rol: Rol.BECARIO } as Usuario);
+
+      expect(lista).toHaveLength(1);
+      expect(refrigerio_repo.find).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: [
+            expect.objectContaining({ becario_encargado_1_id: 2 }),
+            expect.objectContaining({ becario_encargado_2_id: 2 }),
+            expect.objectContaining({ becario_id: 2 }),
+          ],
+        }),
+      );
+    });
+
+    it('debe bloquear rendirRefrigerio si el becario no integra la dupla designada y permitirlo si la integra', async () => {
+      const turno = {
+        id: 50,
+        becario_encargado_1_id: 1,
+        becario_encargado_2_id: 2,
+        becario_id: 1,
+        cantidad_raciones: 23,
+        estado_reposicion: 'sorteado_programado',
+      };
+
+      refrigerio_repo.findOne.mockResolvedValueOnce(turno);
+      becario_repo.findOne.mockResolvedValueOnce({ id: 3, usuario_id: 13, nombre: 'Carlos Luna' });
+
+      await expect(
+        servicio.rendirRefrigerio(
+          50,
+          { menu_detalle: 'Salteñas', costo_total_bs: 115 },
+          { id: 13, rol: Rol.BECARIO } as Usuario,
+        ),
+      ).rejects.toThrow(ForbiddenException);
+
+      refrigerio_repo.findOne.mockResolvedValueOnce({ ...turno });
+      becario_repo.findOne.mockResolvedValueOnce({ id: 2, usuario_id: 12, nombre: 'Joel Mamani' });
+
+      const rendido = await servicio.rendirRefrigerio(
+        50,
+        { menu_detalle: 'Salteñas y refresco', costo_total_bs: 115 },
+        { id: 12, rol: Rol.BECARIO } as Usuario,
+      );
+
+      expect(rendido.descripcion).toBe('Salteñas y refresco');
+      expect(rendido.estado_reposicion).toBe('rendido_pendiente');
+      expect(rendido.responsable_id).toBe(12);
+    });
+
+    it('debe devolver es_encargado=false en obtenerMiTurno para administradores sin colisionar IDs', async () => {
+      const res = await servicio.obtenerMiTurno(2, { id: 2, rol: Rol.ADMINISTRADOR } as Usuario);
+      expect(res.es_encargado).toBe(false);
+      expect(res.refrigerio_activo).toBeNull();
     });
   });
 });

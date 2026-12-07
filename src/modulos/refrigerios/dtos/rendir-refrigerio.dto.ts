@@ -13,6 +13,29 @@ export class RendirRefrigerioDto {
   descripcion?: string;
 
   @ApiPropertyOptional({
+    example: 'Sándwich de huevo con refresco de linaza',
+    description: 'Alias de menú detallado enviado desde la aplicación móvil',
+  })
+  @IsOptional()
+  @IsString()
+  menu_detalle?: string;
+
+  @ApiPropertyOptional({ example: 'Oficina Central El Alto', description: 'Sede de entrega del refrigerio' })
+  @IsOptional()
+  @IsString()
+  sede?: string;
+
+  @ApiPropertyOptional({ example: 'Oficina Central El Alto', description: 'Nombre de la sede de entrega' })
+  @IsOptional()
+  @IsString()
+  sede_nombre?: string;
+
+  @ApiPropertyOptional({ example: 'Bloque B (Auditorio)', description: 'Bloque o salón de entrega' })
+  @IsOptional()
+  @IsString()
+  bloque?: string;
+
+  @ApiPropertyOptional({
     example: 'general',
     description: 'Modalidad de preparación (opcional, en reserva de la dupla)',
   })
