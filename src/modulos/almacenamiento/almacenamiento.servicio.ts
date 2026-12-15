@@ -134,6 +134,7 @@ export class AlmacenamientoServicio {
     const tipo_contenido =
       archivo.mimetype || this.inferirTipoContenido(nombre_archivo);
     const modo = this.obtenerModoActual();
+    let r2_fallo = false;
 
     if (modo === 'r2' && this.tieneCredencialesR2()) {
       try {
@@ -163,6 +164,7 @@ export class AlmacenamientoServicio {
           modo: 'r2',
         };
       } catch (error) {
+        r2_fallo = true;
         this.registrador.warn(
           `Error subiendo archivo ${clave} a Cloudflare R2 (${error instanceof Error ? error.message : 'error desconocido'}); intentando respaldo persistente.`,
         );
@@ -170,7 +172,8 @@ export class AlmacenamientoServicio {
     }
 
     if (
-      (modo === 'supabase' || (modo === 'r2' && !this.tieneCredencialesR2())) &&
+      (modo === 'supabase' ||
+        (modo === 'r2' && (!this.tieneCredencialesR2() || r2_fallo))) &&
       this.tieneCredencialesSupabase()
     ) {
       try {
@@ -314,9 +317,7 @@ export class AlmacenamientoServicio {
       ''
     ).trim();
     const bucket = (
-      process.env.SUPABASE_STORAGE_BUCKET ||
-      process.env.R2_BUCKET_NAME ||
-      'bumand-archivos'
+      process.env.SUPABASE_STORAGE_BUCKET || 'bumand-archivos'
     ).trim();
     return { url, clave_api, bucket };
   }

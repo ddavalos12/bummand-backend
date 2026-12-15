@@ -29,6 +29,103 @@ describe('AlmacenamientoServicio', () => {
     jest.restoreAllMocks();
   });
 
+  it('debe seleccionar modo r2 cuando existen las 4 credenciales de Cloudflare R2', () => {
+    process.env.STORAGE_MODE = 'r2';
+    process.env.R2_ENDPOINT = 'https://cuenta.r2.cloudflarestorage.com';
+    process.env.R2_ACCESS_KEY_ID = 'clave_r2';
+    process.env.R2_SECRET_ACCESS_KEY = 'secreto_r2';
+    process.env.R2_BUCKET_NAME = 'buman';
+
+    const servicio = new AlmacenamientoServicio();
+    expect(servicio.obtenerModoActual()).toBe('r2');
+  });
+
+  it('debe guardar y recuperar archivos en Cloudflare R2 retornando la URL pública sin barra duplicada', async () => {
+    process.env.STORAGE_MODE = 'r2';
+    process.env.R2_ENDPOINT = 'https://cuenta.r2.cloudflarestorage.com';
+    process.env.R2_ACCESS_KEY_ID = 'clave_r2';
+    process.env.R2_SECRET_ACCESS_KEY = 'secreto_r2';
+    process.env.R2_BUCKET_NAME = 'buman';
+    process.env.R2_PUBLIC_URL = 'https://pub-ejemplo.r2.dev/';
+
+    const servicio = new AlmacenamientoServicio();
+    const send_mock = jest.fn().mockImplementation(async (comando: any) => {
+      if (comando?.constructor?.name === 'PutObjectCommand') {
+        return {};
+      }
+      if (comando?.constructor?.name === 'GetObjectCommand') {
+        return {
+          ContentType: 'image/jpeg',
+          Body: {
+            transformToByteArray: async () => Uint8Array.from([10, 20, 30]),
+          },
+        };
+      }
+      return {};
+    });
+    jest.spyOn(servicio as any, 'obtenerClienteR2').mockReturnValue({
+      send: send_mock,
+    });
+
+    const guardado = await servicio.guardarArchivo(
+      {
+        originalname: 'comprobante.jpg',
+        mimetype: 'image/jpeg',
+        buffer: Buffer.from([10, 20, 30]),
+      },
+      'justificaciones',
+      'comprobante',
+    );
+
+    expect(guardado.modo).toBe('r2');
+    expect(guardado.url).toBe(
+      `https://pub-ejemplo.r2.dev/justificaciones/${guardado.nombre_archivo}`,
+    );
+
+    const recuperado = await servicio.obtenerArchivo(
+      'justificaciones',
+      guardado.nombre_archivo,
+    );
+    expect(recuperado.buffer).toEqual(Buffer.from([10, 20, 30]));
+    expect(recuperado.tipo_contenido).toBe('image/jpeg');
+  });
+
+  it('debe degradar a Supabase Storage si falla la subida a Cloudflare R2', async () => {
+    process.env.STORAGE_MODE = 'r2';
+    process.env.R2_ENDPOINT = 'https://cuenta.r2.cloudflarestorage.com';
+    process.env.R2_ACCESS_KEY_ID = 'clave_r2';
+    process.env.R2_SECRET_ACCESS_KEY = 'secreto_r2';
+    process.env.R2_BUCKET_NAME = 'buman';
+    process.env.SUPABASE_URL = 'https://proyecto.supabase.co';
+    process.env.SUPABASE_SECRET_KEY = 'clave_secreta_test';
+
+    const mock_fetch = jest
+      .fn()
+      .mockResolvedValueOnce({ ok: true, status: 201, text: async () => '' })
+      .mockResolvedValueOnce({ ok: true, status: 200, text: async () => '' });
+    global.fetch = mock_fetch as unknown as typeof fetch;
+
+    const servicio = new AlmacenamientoServicio();
+    jest.spyOn(servicio as any, 'obtenerClienteR2').mockReturnValue({
+      send: jest.fn().mockRejectedValue(new Error('Fallo temporal R2')),
+    });
+
+    const guardado = await servicio.guardarArchivo(
+      {
+        originalname: 'respaldo.pdf',
+        mimetype: 'application/pdf',
+        buffer: Buffer.from([1, 2, 3]),
+      },
+      'justificaciones',
+      'comprobante',
+    );
+
+    expect(guardado.modo).toBe('supabase');
+    expect(guardado.url).toBe(
+      `/uploads/justificaciones/${guardado.nombre_archivo}`,
+    );
+  });
+
   it('debe seleccionar modo supabase cuando STORAGE_MODE=r2 carece de credenciales R2 pero existe Supabase Storage', () => {
     process.env.STORAGE_MODE = 'r2';
     process.env.SUPABASE_URL = 'https://proyecto.supabase.co';
