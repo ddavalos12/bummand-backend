@@ -12,7 +12,7 @@ import {
 import * as fs from 'fs';
 import * as path from 'path';
 
-export type ModoAlmacenamiento = 'r2' | 'local';
+export type ModoAlmacenamiento = 'r2' | 'supabase' | 'local';
 
 export interface ArchivoSubidoEntrada {
   originalname?: string;
@@ -57,17 +57,28 @@ const MAPA_TIPOS_MIME: Readonly<Record<string, string>> = {
 export class AlmacenamientoServicio {
   private readonly registrador = new Logger(AlmacenamientoServicio.name);
   private cliente_s3: S3Client | null = null;
+  private readonly buckets_supabase_asegurados = new Set<string>();
 
   obtenerModoActual(): ModoAlmacenamiento {
     const modo_configurado = (process.env.STORAGE_MODE || '')
       .trim()
       .toLowerCase();
 
+    if (modo_configurado === 'supabase') {
+      return 'supabase';
+    }
+
     if (
       modo_configurado === 'r2' ||
       modo_configurado === 'cloud' ||
       modo_configurado === 'nube'
     ) {
+      if (this.tieneCredencialesR2()) {
+        return 'r2';
+      }
+      if (this.tieneCredencialesSupabase()) {
+        return 'supabase';
+      }
       return 'r2';
     }
 
@@ -77,6 +88,10 @@ export class AlmacenamientoServicio {
 
     if (this.tieneCredencialesR2()) {
       return 'r2';
+    }
+
+    if (this.tieneCredencialesSupabase() && process.env.VERCEL === '1') {
+      return 'supabase';
     }
 
     return 'local';
@@ -121,36 +136,65 @@ export class AlmacenamientoServicio {
     const modo = this.obtenerModoActual();
 
     if (modo === 'r2' && this.tieneCredencialesR2()) {
-      const cliente = this.obtenerClienteR2();
-      const nombre_bucket = (process.env.R2_BUCKET_NAME || '').trim();
+      try {
+        const cliente = this.obtenerClienteR2();
+        const nombre_bucket = (process.env.R2_BUCKET_NAME || '').trim();
 
-      await cliente.send(
-        new PutObjectCommand({
-          Bucket: nombre_bucket,
-          Key: clave,
-          Body: contenido_buffer,
-          ContentType: tipo_contenido,
-        }),
-      );
+        await cliente.send(
+          new PutObjectCommand({
+            Bucket: nombre_bucket,
+            Key: clave,
+            Body: contenido_buffer,
+            ContentType: tipo_contenido,
+          }),
+        );
 
-      const url_publica = (process.env.R2_PUBLIC_URL || '')
-        .trim()
-        .replace(/\/+$/, '');
-      const url = url_publica
-        ? `${url_publica}/${clave}`
-        : `/uploads/${carpeta_limpia}/${nombre_archivo}`;
+        const url_publica = (process.env.R2_PUBLIC_URL || '')
+          .trim()
+          .replace(/\/+$/, '');
+        const url = url_publica
+          ? `${url_publica}/${clave}`
+          : `/uploads/${carpeta_limpia}/${nombre_archivo}`;
 
-      return {
-        url,
-        clave,
-        nombre_archivo,
-        modo: 'r2',
-      };
+        return {
+          url,
+          clave,
+          nombre_archivo,
+          modo: 'r2',
+        };
+      } catch (error) {
+        this.registrador.warn(
+          `Error subiendo archivo ${clave} a Cloudflare R2 (${error instanceof Error ? error.message : 'error desconocido'}); intentando respaldo persistente.`,
+        );
+      }
     }
 
-    if (modo === 'r2' && !this.tieneCredencialesR2()) {
+    if (
+      (modo === 'supabase' || (modo === 'r2' && !this.tieneCredencialesR2())) &&
+      this.tieneCredencialesSupabase()
+    ) {
+      try {
+        await this.guardarEnSupabase(clave, contenido_buffer, tipo_contenido);
+        return {
+          url: `/uploads/${carpeta_limpia}/${nombre_archivo}`,
+          clave,
+          nombre_archivo,
+          modo: 'supabase',
+        };
+      } catch (error) {
+        this.registrador.warn(
+          `Error subiendo archivo ${clave} a Supabase Storage (${error instanceof Error ? error.message : 'error desconocido'}); usando respaldo local.`,
+        );
+      }
+    }
+
+    if (
+      modo === 'r2' &&
+      !this.tieneCredencialesR2() &&
+      !this.tieneCredencialesSupabase()
+    ) {
       this.registrador.warn(
-        'STORAGE_MODE=r2 activo sin credenciales completas de R2; almacenando en directorio temporal local.',
+        'STORAGE_MODE=r2 activo sin credenciales completas de R2 ni Supabase Storage; almacenando en directorio temporal local.',
       );
     }
 
@@ -169,7 +213,7 @@ export class AlmacenamientoServicio {
       url: `/uploads/${carpeta_limpia}/${nombre_archivo}`,
       clave,
       nombre_archivo,
-      modo,
+      modo: 'local',
     };
   }
 
@@ -182,7 +226,7 @@ export class AlmacenamientoServicio {
     const clave = `${carpeta_limpia}/${nombre_limpio}`;
     const tipo_por_defecto = this.inferirTipoContenido(nombre_limpio);
 
-    if (this.obtenerModoActual() === 'r2' && this.tieneCredencialesR2()) {
+    if (this.tieneCredencialesR2()) {
       try {
         const cliente = this.obtenerClienteR2();
         const nombre_bucket = (process.env.R2_BUCKET_NAME || '').trim();
@@ -203,8 +247,19 @@ export class AlmacenamientoServicio {
         }
       } catch {
         this.registrador.debug(
-          `Archivo ${clave} no encontrado en R2, verificando respaldo local.`,
+          `Archivo ${clave} no encontrado en R2, verificando siguientes respaldos.`,
         );
+      }
+    }
+
+    if (this.tieneCredencialesSupabase()) {
+      const desde_supabase = await this.obtenerDeSupabase(
+        clave,
+        tipo_por_defecto,
+        nombre_limpio,
+      );
+      if (desde_supabase) {
+        return desde_supabase;
       }
     }
 
@@ -240,6 +295,139 @@ export class AlmacenamientoServicio {
     throw new NotFoundException(
       `El archivo solicitado (${carpeta_limpia}/${nombre_limpio}) no existe`,
     );
+  }
+
+  private tieneCredencialesSupabase(): boolean {
+    const { url, clave_api } = this.obtenerConfiguracionSupabase();
+    return Boolean(url && clave_api);
+  }
+
+  private obtenerConfiguracionSupabase(): {
+    url: string;
+    clave_api: string;
+    bucket: string;
+  } {
+    const url = (process.env.SUPABASE_URL || '').trim().replace(/\/+$/, '');
+    const clave_api = (
+      process.env.SUPABASE_SECRET_KEY ||
+      process.env.SUPABASE_SERVICE_ROLE_KEY ||
+      ''
+    ).trim();
+    const bucket = (
+      process.env.SUPABASE_STORAGE_BUCKET ||
+      process.env.R2_BUCKET_NAME ||
+      'bumand-archivos'
+    ).trim();
+    return { url, clave_api, bucket };
+  }
+
+  private async asegurarBucketSupabase(
+    url: string,
+    clave_api: string,
+    bucket: string,
+  ): Promise<void> {
+    if (this.buckets_supabase_asegurados.has(bucket)) {
+      return;
+    }
+
+    const respuesta = await fetch(`${url}/storage/v1/bucket`, {
+      method: 'POST',
+      headers: {
+        apikey: clave_api,
+        Authorization: `Bearer ${clave_api}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        id: bucket,
+        name: bucket,
+        public: false,
+      }),
+    });
+
+    if (respuesta.ok || respuesta.status === 409) {
+      this.buckets_supabase_asegurados.add(bucket);
+      return;
+    }
+
+    const cuerpo = await respuesta.text();
+    if (
+      cuerpo.toLowerCase().includes('already exists') ||
+      cuerpo.toLowerCase().includes('duplicate')
+    ) {
+      this.buckets_supabase_asegurados.add(bucket);
+      return;
+    }
+
+    throw new Error(
+      `No se pudo asegurar el bucket Supabase "${bucket}" (HTTP ${respuesta.status}): ${cuerpo}`,
+    );
+  }
+
+  private async guardarEnSupabase(
+    clave: string,
+    contenido: Buffer,
+    tipo_contenido: string,
+  ): Promise<void> {
+    const { url, clave_api, bucket } = this.obtenerConfiguracionSupabase();
+    await this.asegurarBucketSupabase(url, clave_api, bucket);
+
+    const respuesta = await fetch(
+      `${url}/storage/v1/object/${encodeURIComponent(bucket)}/${clave}`,
+      {
+        method: 'POST',
+        headers: {
+          apikey: clave_api,
+          Authorization: `Bearer ${clave_api}`,
+          'Content-Type': tipo_contenido,
+          'x-upsert': 'true',
+        },
+        body: new Uint8Array(contenido),
+      },
+    );
+
+    if (!respuesta.ok) {
+      const detalle = await respuesta.text();
+      throw new Error(
+        `HTTP ${respuesta.status} al guardar en Supabase Storage: ${detalle}`,
+      );
+    }
+  }
+
+  private async obtenerDeSupabase(
+    clave: string,
+    tipo_por_defecto: string,
+    nombre_limpio: string,
+  ): Promise<ResultadoObtenerArchivo | null> {
+    const { url, clave_api, bucket } = this.obtenerConfiguracionSupabase();
+    try {
+      const respuesta = await fetch(
+        `${url}/storage/v1/object/${encodeURIComponent(bucket)}/${clave}`,
+        {
+          method: 'GET',
+          headers: {
+            apikey: clave_api,
+            Authorization: `Bearer ${clave_api}`,
+          },
+        },
+      );
+
+      if (!respuesta.ok) {
+        return null;
+      }
+
+      const array_buffer = await respuesta.arrayBuffer();
+      return {
+        buffer: Buffer.from(array_buffer),
+        tipo_contenido:
+          respuesta.headers.get('content-type') || tipo_por_defecto,
+        nombre_archivo: nombre_limpio,
+      };
+    } catch {
+      this.registrador.debug(
+        `Archivo ${clave} no disponible en Supabase Storage, verificando respaldo local.`,
+      );
+      return null;
+    }
   }
 
   private tieneCredencialesR2(): boolean {
