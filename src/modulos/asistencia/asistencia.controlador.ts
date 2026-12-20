@@ -1,6 +1,6 @@
 import { Controller, Get, Post, Patch, Delete, Body, Param, Query, ParseIntPipe, UseGuards, Req } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags, ApiParam, ApiQuery } from '@nestjs/swagger';
-import { AsistenciaServicio } from './asistencia.servicio';
+import { AsistenciaServicio, RespuestaAsistenciaPaginada } from './asistencia.servicio';
 import { RegistroAsistencia } from './entidades/registro-asistencia.entidad';
 import { Multa } from './entidades/multa.entidad';
 import { CoordenadasDto } from './dtos/coordenadas.dto';
@@ -257,6 +257,56 @@ export class AsistenciaControlador {
     );
   }
 
+  @Get('paginado')
+  @Roles(Rol.ADMINISTRADOR, Rol.SUPERVISOR, Rol.BECARIO)
+  @ApiOperation({
+    summary: 'Listar registros de asistencia con paginación y filtros históricos',
+    description:
+      'Retorna los registros de asistencia paginados con total real, resumen KPI y soporte de filtros por fecha, actividad, estado, sede y búsqueda sin tope artificial.',
+  })
+  @ApiQuery({ name: 'pagina', required: false, description: 'Número de página (base 1)', example: 1 })
+  @ApiQuery({ name: 'limite', required: false, description: 'Registros por página (1 a 200)', example: 50 })
+  @ApiQuery({ name: 'desplazamiento', required: false, description: 'Desplazamiento opcional (offset)' })
+  @ApiQuery({ name: 'fecha_inicio', required: false, description: 'Fecha inicial YYYY-MM-DD' })
+  @ApiQuery({ name: 'fecha_fin', required: false, description: 'Fecha final YYYY-MM-DD' })
+  @ApiQuery({ name: 'tipo', required: false, description: 'Tipo de actividad' })
+  @ApiQuery({ name: 'estado', required: false, description: 'Estado calculado de auditoría' })
+  @ApiQuery({ name: 'sede', required: false, description: 'Nombre exacto de sede' })
+  @ApiQuery({ name: 'busqueda', required: false, description: 'Texto libre (becario, CI, carrera, sede o fecha)' })
+  @ApiResponse({
+    status: 200,
+    description: 'Página de registros de asistencia con metadatos de paginación y resumen.',
+  })
+  obtenerPaginado(
+    @UsuarioActual() usuario: Usuario,
+    @Query('becario_id') becario_id?: number,
+    @Query('tipo') tipo?: string,
+    @Query('estado') estado?: string,
+    @Query('sede') sede?: string,
+    @Query('busqueda') busqueda?: string,
+    @Query('fecha_inicio') fecha_inicio?: string,
+    @Query('fecha_fin') fecha_fin?: string,
+    @Query('supervisor_id') supervisor_id?: number,
+    @Query('pagina') pagina?: number,
+    @Query('limite') limite?: number,
+    @Query('desplazamiento') desplazamiento?: number,
+  ): Promise<RespuestaAsistenciaPaginada> {
+    return this.asistenciaServicio.obtenerPaginado({
+      tipo,
+      estado,
+      sede,
+      busqueda,
+      fecha_inicio,
+      fecha_fin,
+      becario_id: becario_id ? Number(becario_id) : undefined,
+      usuario,
+      supervisor_id: supervisor_id ? Number(supervisor_id) : undefined,
+      pagina: pagina !== undefined ? Number(pagina) : undefined,
+      limite: limite !== undefined ? Number(limite) : undefined,
+      desplazamiento: desplazamiento !== undefined ? Number(desplazamiento) : undefined,
+    });
+  }
+
   @Get()
   @Roles(Rol.ADMINISTRADOR, Rol.SUPERVISOR, Rol.BECARIO)
   @ApiOperation({
@@ -272,22 +322,42 @@ export class AsistenciaControlador {
     @UsuarioActual() usuario: Usuario,
     @Query('becario_id') becario_id?: number,
     @Query('tipo') tipo?: string,
+    @Query('estado') estado?: string,
+    @Query('sede') sede?: string,
+    @Query('busqueda') busqueda?: string,
     @Query('fecha_inicio') fecha_inicio?: string,
     @Query('fecha_fin') fecha_fin?: string,
     @Query('supervisor_id') supervisor_id?: number,
     @Query('limite') limite?: number,
+    @Query('pagina') pagina?: number,
+    @Query('desplazamiento') desplazamiento?: number,
   ): Promise<RegistroAsistencia[]> {
-    if (usuario && usuario.rol === Rol.BECARIO) {
+    if (
+      usuario &&
+      usuario.rol === Rol.BECARIO &&
+      !fecha_inicio &&
+      !fecha_fin &&
+      !pagina &&
+      desplazamiento === undefined &&
+      !busqueda &&
+      !estado &&
+      !sede
+    ) {
       return this.asistenciaServicio.obtenerPorUsuario(usuario.id, becario_id, usuario);
     }
     return this.asistenciaServicio.obtenerTodos({
       tipo,
+      estado,
+      sede,
+      busqueda,
       fecha_inicio,
       fecha_fin,
       becario_id: becario_id ? Number(becario_id) : undefined,
       usuario,
       supervisor_id: supervisor_id ? Number(supervisor_id) : undefined,
-      limite: limite ? Number(limite) : undefined,
+      limite: limite !== undefined ? Number(limite) : undefined,
+      pagina: pagina !== undefined ? Number(pagina) : undefined,
+      desplazamiento: desplazamiento !== undefined ? Number(desplazamiento) : undefined,
     });
   }
 

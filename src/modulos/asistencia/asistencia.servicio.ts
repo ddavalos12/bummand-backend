@@ -107,6 +107,38 @@ export interface RespuestaExtractoMensual {
   extractos: ExtractoMensualAsistencia[];
 }
 
+export interface FiltrosListadoAsistencia {
+  tipo?: string;
+  estado?: string;
+  sede?: string;
+  busqueda?: string;
+  fecha_inicio?: string;
+  fecha_fin?: string;
+  becario_id?: number;
+  usuario?: Usuario;
+  supervisor_id?: number;
+  limite?: number;
+  pagina?: number;
+  desplazamiento?: number;
+}
+
+export interface ResumenAuditoriaAsistencia {
+  total_registros: number;
+  dentro_geocerca: number;
+  alertas_geocerca: number;
+  jornadas_activas: number;
+}
+
+export interface RespuestaAsistenciaPaginada {
+  registros: RegistroAsistencia[];
+  total: number;
+  pagina: number;
+  limite: number;
+  total_paginas: number;
+  tiene_mas: boolean;
+  resumen: ResumenAuditoriaAsistencia;
+}
+
 export const PERIODOS_GESTION_2026 = [
   '2026-03',
   '2026-04',
@@ -1030,50 +1062,44 @@ export class AsistenciaServicio {
     return registros;
   }
 
-  async listarAsistencias(opciones?: {
-    tipo?: string;
-    fecha_inicio?: string;
-    fecha_fin?: string;
-    becario_id?: number;
-    usuario?: Usuario;
-    supervisor_id?: number;
-  }): Promise<RegistroAsistencia[]> {
+  async listarAsistencias(opciones?: FiltrosListadoAsistencia): Promise<RegistroAsistencia[]> {
     return this.obtenerTodos(opciones);
   }
 
-  async obtenerAuditorias(opciones?: {
-    tipo?: string;
-    fecha_inicio?: string;
-    fecha_fin?: string;
-    becario_id?: number;
-    usuario?: Usuario;
-    supervisor_id?: number;
-  }): Promise<RegistroAsistencia[]> {
+  async obtenerAuditorias(opciones?: FiltrosListadoAsistencia): Promise<RegistroAsistencia[]> {
     return this.obtenerTodos(opciones);
   }
 
-  async obtenerTodos(opciones?: {
-    tipo?: string;
-    fecha_inicio?: string;
-    fecha_fin?: string;
-    becario_id?: number;
-    usuario?: Usuario;
-    supervisor_id?: number;
-    limite?: number;
-  }): Promise<RegistroAsistencia[]> {
+  private async construirConsultaAsistencias(opciones?: FiltrosListadoAsistencia) {
+    let becario_id_efectivo = opciones?.becario_id;
     let ids_mentor_permitidos: Set<number> | null = null;
-    if (esRolMentor(opciones?.usuario?.rol) || opciones?.supervisor_id) {
+    let supervisor_id_filtro: number | null = null;
+
+    if (opciones?.usuario?.rol === Rol.BECARIO) {
+      let becario_propio = await this.becarioRepositorio.findOne({
+        where: { usuario_id: opciones.usuario.id },
+      });
+      if (!becario_propio) {
+        becario_propio = await this.becarioRepositorio.findOne({
+          where: { id: opciones.usuario.id },
+        });
+      }
+      becario_id_efectivo = becario_propio?.id ?? opciones.usuario.id;
+    } else if (esRolMentor(opciones?.usuario?.rol) || opciones?.supervisor_id) {
       ids_mentor_permitidos = await obtenerIdsBecariosDesignadosMentor(
         this.becarioRepositorio,
         opciones?.usuario,
         opciones?.supervisor_id ?? opciones?.usuario?.id,
       );
       if (
-        opciones?.becario_id &&
+        becario_id_efectivo &&
         ids_mentor_permitidos.size > 0 &&
-        !ids_mentor_permitidos.has(Number(opciones.becario_id))
+        !ids_mentor_permitidos.has(Number(becario_id_efectivo))
       ) {
-        return [];
+        return { vacio: true as const, qb: null, ids_mentor_permitidos };
+      }
+      if (ids_mentor_permitidos.size === 0) {
+        supervisor_id_filtro = opciones?.supervisor_id ?? opciones?.usuario?.id ?? null;
       }
     }
 
@@ -1088,45 +1114,252 @@ export class AsistenciaServicio {
       qb.andWhere('asistencia.becario_id IN (:...idsMentor)', {
         idsMentor: Array.from(ids_mentor_permitidos),
       });
+    } else if (supervisor_id_filtro !== null) {
+      qb.andWhere('becario.supervisor_id = :supervisorIdFiltro', {
+        supervisorIdFiltro: supervisor_id_filtro,
+      });
     }
-    if (opciones?.becario_id) {
-      qb.andWhere('asistencia.becario_id = :bId', { bId: opciones.becario_id });
+
+    if (becario_id_efectivo) {
+      qb.andWhere('asistencia.becario_id = :bId', { bId: becario_id_efectivo });
     }
-    if (opciones?.tipo && opciones.tipo !== 'todas') {
+    if (opciones?.tipo && opciones.tipo !== 'todas' && opciones.tipo !== 'todos') {
       qb.andWhere('asistencia.tipo = :tipo', { tipo: opciones.tipo });
     }
-    if (opciones?.fecha_inicio) {
-      qb.andWhere('asistencia.fecha >= :inicio', { inicio: opciones.fecha_inicio });
+    if (opciones?.fecha_inicio && /^\d{4}-\d{2}-\d{2}$/.test(opciones.fecha_inicio.trim())) {
+      qb.andWhere('asistencia.fecha >= :inicio', { inicio: opciones.fecha_inicio.trim() });
     }
-    if (opciones?.fecha_fin) {
-      qb.andWhere('asistencia.fecha <= :fin', { fin: opciones.fecha_fin });
+    if (opciones?.fecha_fin && /^\d{4}-\d{2}-\d{2}$/.test(opciones.fecha_fin.trim())) {
+      qb.andWhere('asistencia.fecha <= :fin', { fin: opciones.fecha_fin.trim() });
     }
-
-    const tiene_rango = Boolean(opciones?.fecha_inicio || opciones?.fecha_fin);
-    const limite_efectivo = opciones?.limite
-      ? Math.min(Math.max(Number(opciones.limite) || 120, 1), 500)
-      : tiene_rango
-        ? 500
-        : 120;
-
-    qb.orderBy('asistencia.fecha', 'DESC').addOrderBy('asistencia.created_at', 'DESC');
-    qb.take(limite_efectivo);
-    let registros = await qb.getMany();
-
-    if (ids_mentor_permitidos && ids_mentor_permitidos.size > 0) {
-      registros = registros.filter((r) => ids_mentor_permitidos!.has(r.becario_id));
-    } else if (esRolMentor(opciones?.usuario?.rol) || opciones?.supervisor_id) {
-      const sup_id = opciones?.supervisor_id ?? opciones?.usuario?.id;
-      registros = registros.filter((r) => r.becario?.supervisor_id === sup_id);
+    if (opciones?.sede && opciones.sede !== 'todas') {
+      qb.andWhere(
+        `CASE
+          WHEN asistencia.tipo = :tipoLideresSede THEN COALESCE(NULLIF(asistencia.bloque, ''), 'Escuela de Líderes Diaconales')
+          WHEN asistencia.tipo = :tipoServicioSede THEN COALESCE(NULLIF(asistencia.bloque, ''), NULLIF(iglesia.nombre, ''), 'Acción de Servicio Diaconal')
+          ELSE COALESCE(NULLIF(asistencia.bloque, ''), NULLIF(lugar_practica.nombre, ''), 'Oficina Central Diaconía IFD - El Alto')
+        END = :sedeNombre`,
+        {
+          tipoLideresSede: TipoAsistencia.ESCUELA_LIDERES,
+          tipoServicioSede: TipoAsistencia.ACCIONES_SERVICIO,
+          sedeNombre: opciones.sede.trim(),
+        },
+      );
     }
 
+    const estado_filtro = opciones?.estado?.trim();
+    if (estado_filtro && estado_filtro !== 'todos') {
+      const es_pendiente_sql =
+        '(asistencia.estado_aprobacion IS NULL OR asistencia.estado_aprobacion NOT IN (:...estadosResueltos))';
+      const estados_resueltos = [
+        EstadoAprobacionAsistencia.REVISADO_SUPERVISOR,
+        EstadoAprobacionAsistencia.APROBADO_ADMINISTRACION,
+      ];
+
+      switch (estado_filtro) {
+        case 'revisado_supervisor':
+          qb.andWhere('asistencia.estado_aprobacion = :estadoRevSup', {
+            estadoRevSup: EstadoAprobacionAsistencia.REVISADO_SUPERVISOR,
+          });
+          break;
+        case 'convalidado':
+        case 'aprobado_administracion':
+          qb.andWhere('asistencia.estado_aprobacion = :estadoAprobAdmin', {
+            estadoAprobAdmin: EstadoAprobacionAsistencia.APROBADO_ADMINISTRACION,
+          });
+          break;
+        case 'en_curso':
+          qb.andWhere(`${es_pendiente_sql} AND asistencia.hora_salida IS NULL`, {
+            estadosResueltos: estados_resueltos,
+          });
+          break;
+        case 'fuera_geocerca':
+          qb.andWhere(
+            `${es_pendiente_sql} AND asistencia.hora_salida IS NOT NULL AND asistencia.dentro_de_radio = false`,
+            { estadosResueltos: estados_resueltos },
+          );
+          break;
+        case 'tardanza':
+          qb.andWhere(
+            `${es_pendiente_sql} AND asistencia.hora_salida IS NOT NULL AND asistencia.dentro_de_radio = true AND asistencia.dentro_de_horario = false`,
+            { estadosResueltos: estados_resueltos },
+          );
+          break;
+        case 'conforme':
+          qb.andWhere(
+            `${es_pendiente_sql} AND asistencia.hora_salida IS NOT NULL AND asistencia.dentro_de_radio = true AND COALESCE(asistencia.dentro_de_horario, true) = true`,
+            { estadosResueltos: estados_resueltos },
+          );
+          break;
+        case 'alertas':
+          qb.andWhere(
+            `(asistencia.dentro_de_radio = false OR (${es_pendiente_sql} AND asistencia.hora_salida IS NOT NULL AND asistencia.dentro_de_horario = false))`,
+            { estadosResueltos: estados_resueltos },
+          );
+          break;
+        default:
+          break;
+      }
+    }
+
+    const busqueda_limpia = opciones?.busqueda?.trim();
+    if (busqueda_limpia) {
+      qb.andWhere(
+        `(
+          COALESCE(becario.nombre, '') ILIKE :busqueda
+          OR COALESCE(usuario.nombre, '') ILIKE :busqueda
+          OR COALESCE(becario.carrera, '') ILIKE :busqueda
+          OR COALESCE(becario.ci, '') ILIKE :busqueda
+          OR COALESCE(asistencia.bloque, '') ILIKE :busqueda
+          OR COALESCE(lugar_practica.nombre, '') ILIKE :busqueda
+          OR COALESCE(iglesia.nombre, '') ILIKE :busqueda
+          OR CAST(asistencia.fecha AS TEXT) ILIKE :busqueda
+        )`,
+        { busqueda: `%${busqueda_limpia}%` },
+      );
+    }
+
+    return { vacio: false as const, qb, ids_mentor_permitidos };
+  }
+
+  private sanitizarContrasenasRegistros(registros: RegistroAsistencia[]): void {
     for (const registro of registros) {
       if (registro.becario?.usuario && 'contrasena' in registro.becario.usuario) {
         delete (registro.becario.usuario as unknown as Record<string, unknown>).contrasena;
       }
     }
+  }
 
+  async obtenerTodos(opciones?: FiltrosListadoAsistencia): Promise<RegistroAsistencia[]> {
+    const consulta = await this.construirConsultaAsistencias(opciones);
+    if (consulta.vacio || !consulta.qb) {
+      return [];
+    }
+
+    const { qb } = consulta;
+    const tiene_rango = Boolean(opciones?.fecha_inicio || opciones?.fecha_fin);
+    const limite_numerico = Number(opciones?.limite);
+    const limite_efectivo =
+      Number.isFinite(limite_numerico) && limite_numerico > 0
+        ? Math.min(Math.floor(limite_numerico), 2000)
+        : tiene_rango
+          ? 2000
+          : 120;
+
+    const pagina_numerica = Number(opciones?.pagina);
+    const desplazamiento_numerico = Number(opciones?.desplazamiento);
+    const desplazamiento_efectivo =
+      opciones?.desplazamiento !== undefined && Number.isFinite(desplazamiento_numerico)
+        ? Math.max(0, Math.floor(desplazamiento_numerico))
+        : opciones?.pagina !== undefined && Number.isFinite(pagina_numerica) && pagina_numerica >= 1
+          ? (Math.floor(pagina_numerica) - 1) * limite_efectivo
+          : 0;
+
+    qb.orderBy('asistencia.fecha', 'DESC')
+      .addOrderBy('asistencia.created_at', 'DESC')
+      .addOrderBy('asistencia.id', 'DESC');
+
+    if (desplazamiento_efectivo > 0) {
+      qb.skip(desplazamiento_efectivo);
+    }
+    qb.take(limite_efectivo);
+
+    const registros = await qb.getMany();
+    this.sanitizarContrasenasRegistros(registros);
     return this.enriquecerRegistros(registros);
+  }
+
+  async obtenerPaginado(opciones?: FiltrosListadoAsistencia): Promise<RespuestaAsistenciaPaginada> {
+    const pagina_numerica = Number(opciones?.pagina);
+    const pagina_efectiva =
+      Number.isFinite(pagina_numerica) && pagina_numerica >= 1 ? Math.floor(pagina_numerica) : 1;
+
+    const limite_numerico = Number(opciones?.limite);
+    const limite_efectivo =
+      Number.isFinite(limite_numerico) && limite_numerico > 0
+        ? Math.min(Math.floor(limite_numerico), 200)
+        : 50;
+
+    const desplazamiento_numerico = Number(opciones?.desplazamiento);
+    const desplazamiento_efectivo =
+      opciones?.desplazamiento !== undefined && Number.isFinite(desplazamiento_numerico)
+        ? Math.max(0, Math.floor(desplazamiento_numerico))
+        : (pagina_efectiva - 1) * limite_efectivo;
+
+    const consulta = await this.construirConsultaAsistencias(opciones);
+    if (consulta.vacio || !consulta.qb) {
+      return {
+        registros: [],
+        total: 0,
+        pagina: pagina_efectiva,
+        limite: limite_efectivo,
+        total_paginas: 0,
+        tiene_mas: false,
+        resumen: {
+          total_registros: 0,
+          dentro_geocerca: 0,
+          alertas_geocerca: 0,
+          jornadas_activas: 0,
+        },
+      };
+    }
+
+    const { qb } = consulta;
+    const resumen_crudo = await qb
+      .clone()
+      .select('COUNT(asistencia.id)', 'total_registros')
+      .addSelect(
+        'SUM(CASE WHEN asistencia.dentro_de_radio = true THEN 1 ELSE 0 END)',
+        'dentro_geocerca',
+      )
+      .addSelect(
+        'SUM(CASE WHEN asistencia.dentro_de_radio = false AND (asistencia.estado_aprobacion IS NULL OR asistencia.estado_aprobacion <> :estadoAprobAdminResumen) THEN 1 ELSE 0 END)',
+        'alertas_geocerca',
+      )
+      .addSelect(
+        'SUM(CASE WHEN asistencia.hora_salida IS NULL THEN 1 ELSE 0 END)',
+        'jornadas_activas',
+      )
+      .setParameter(
+        'estadoAprobAdminResumen',
+        EstadoAprobacionAsistencia.APROBADO_ADMINISTRACION,
+      )
+      .getRawOne<{
+        total_registros?: string | number;
+        dentro_geocerca?: string | number;
+        alertas_geocerca?: string | number;
+        jornadas_activas?: string | number;
+      }>();
+
+    const total = Number(resumen_crudo?.total_registros || 0);
+    const resumen: ResumenAuditoriaAsistencia = {
+      total_registros: total,
+      dentro_geocerca: Number(resumen_crudo?.dentro_geocerca || 0),
+      alertas_geocerca: Number(resumen_crudo?.alertas_geocerca || 0),
+      jornadas_activas: Number(resumen_crudo?.jornadas_activas || 0),
+    };
+
+    qb.orderBy('asistencia.fecha', 'DESC')
+      .addOrderBy('asistencia.created_at', 'DESC')
+      .addOrderBy('asistencia.id', 'DESC')
+      .skip(desplazamiento_efectivo)
+      .take(limite_efectivo);
+
+    const registros = await qb.getMany();
+    this.sanitizarContrasenasRegistros(registros);
+    const registros_enriquecidos = await this.enriquecerRegistros(registros);
+    const total_paginas = total > 0 ? Math.ceil(total / limite_efectivo) : 0;
+    const tiene_mas = desplazamiento_efectivo + registros_enriquecidos.length < total;
+
+    return {
+      registros: registros_enriquecidos,
+      total,
+      pagina: pagina_efectiva,
+      limite: limite_efectivo,
+      total_paginas,
+      tiene_mas,
+      resumen,
+    };
   }
 
   private calcularMultaEscuelaLideres(minutos: number): { monto_bs: number; tramo: string } {

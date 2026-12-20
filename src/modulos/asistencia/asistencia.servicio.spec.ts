@@ -870,4 +870,96 @@ describe('AsistenciaServicio', () => {
       expect(res_sin_horario.registro.hora_prevista).toBeNull();
     });
   });
+
+  describe('Paginación histórica y filtros de fecha en asistencias', () => {
+    function crearQueryBuilderMock(registros_pagina: any[], resumen_crudo: Record<string, number>) {
+      const qb_resumen = {
+        select: jest.fn().mockReturnThis(),
+        addSelect: jest.fn().mockReturnThis(),
+        setParameter: jest.fn().mockReturnThis(),
+        getRawOne: jest.fn().mockResolvedValue(resumen_crudo),
+      };
+      const qb = {
+        leftJoinAndSelect: jest.fn().mockReturnThis(),
+        andWhere: jest.fn().mockReturnThis(),
+        orderBy: jest.fn().mockReturnThis(),
+        addOrderBy: jest.fn().mockReturnThis(),
+        skip: jest.fn().mockReturnThis(),
+        take: jest.fn().mockReturnThis(),
+        clone: jest.fn().mockReturnValue(qb_resumen),
+        getMany: jest.fn().mockResolvedValue(registros_pagina),
+      };
+      return { qb, qb_resumen };
+    }
+
+    it('debe paginar registros históricos sin tope artificial de 100 y devolver resumen real', async () => {
+      const registros_pagina_3 = [
+        {
+          id: 41,
+          becario_id: 2,
+          tipo: TipoAsistencia.PRACTICAS,
+          fecha: '2026-10-15',
+          hora_ingreso: '08:00:00',
+          hora_salida: '12:00:00',
+          dentro_de_radio: true,
+          dentro_de_horario: true,
+        },
+      ];
+      const { qb } = crearQueryBuilderMock(registros_pagina_3, {
+        total_registros: 245,
+        dentro_geocerca: 230,
+        alertas_geocerca: 12,
+        jornadas_activas: 3,
+      });
+      asistencia_repo.createQueryBuilder = jest.fn().mockReturnValue(qb);
+
+      const resultado = await servicio.obtenerPaginado({
+        pagina: 3,
+        limite: 50,
+        fecha_inicio: '2026-03-01',
+        fecha_fin: '2026-11-30',
+        busqueda: '2026-10',
+      });
+
+      expect(qb.skip).toHaveBeenCalledWith(100);
+      expect(qb.take).toHaveBeenCalledWith(50);
+      expect(qb.andWhere).toHaveBeenCalledWith('asistencia.fecha >= :inicio', {
+        inicio: '2026-03-01',
+      });
+      expect(qb.andWhere).toHaveBeenCalledWith('asistencia.fecha <= :fin', {
+        fin: '2026-11-30',
+      });
+      expect(resultado.total).toBe(245);
+      expect(resultado.pagina).toBe(3);
+      expect(resultado.limite).toBe(50);
+      expect(resultado.total_paginas).toBe(5);
+      expect(resultado.tiene_mas).toBe(true);
+      expect(resultado.resumen).toEqual({
+        total_registros: 245,
+        dentro_geocerca: 230,
+        alertas_geocerca: 12,
+        jornadas_activas: 3,
+      });
+      expect(resultado.registros).toHaveLength(1);
+    });
+
+    it('debe soportar pagina y desplazamiento en obtenerTodos manteniendo compatibilidad de arreglo', async () => {
+      const { qb } = crearQueryBuilderMock([{ id: 10, becario_id: 1, fecha: '2026-09-20' }], {
+        total_registros: 1,
+      });
+      asistencia_repo.createQueryBuilder = jest.fn().mockReturnValue(qb);
+
+      const lista = await servicio.obtenerTodos({
+        pagina: 2,
+        limite: 50,
+        fecha_inicio: '2026-09-01',
+        fecha_fin: '2026-09-30',
+      });
+
+      expect(qb.skip).toHaveBeenCalledWith(50);
+      expect(qb.take).toHaveBeenCalledWith(50);
+      expect(Array.isArray(lista)).toBe(true);
+      expect(lista).toHaveLength(1);
+    });
+  });
 });
