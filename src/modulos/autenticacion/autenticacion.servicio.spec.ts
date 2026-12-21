@@ -83,7 +83,7 @@ describe('AutenticacionServicio', () => {
     });
   });
 
-  it('debe iniciar sesión exitosamente para un becario e incluir su becario_id', async () => {
+  it('debe iniciar sesión exitosamente para un becario e incluir su becario_id y horarios de sesión', async () => {
     const passwordHash = await hashearContrasena('Bumand2026!');
     usuariosServicio.obtenerPorCorreoConRelaciones!.mockResolvedValue({
       id: 3,
@@ -92,7 +92,29 @@ describe('AutenticacionServicio', () => {
       contrasena_hash: passwordHash,
       rol: Rol.BECARIO,
       estado: EstadoUsuario.ACTIVO,
-      becario: { id: 10 } as any,
+      becario: {
+        id: 10,
+        horario_semanal: { martes: '08:00 - 13:00', jueves: '08:00 - 13:00' },
+        horarios_apoyo: [
+          {
+            id: 1,
+            dia_semana: 2,
+            hora_inicio: '08:00',
+            hora_fin: '13:00',
+            turno: 'mañana',
+            activo: true,
+          },
+          {
+            id: 2,
+            dia_semana: 4,
+            hora_inicio: '14:00',
+            hora_fin: '18:00',
+            turno: 'tarde',
+            activo: false,
+          },
+        ],
+        modalidad_pasajes: 'ida_y_vuelta',
+      } as any,
     } as any);
 
     const resultado = await servicio.iniciarSesion({
@@ -102,6 +124,13 @@ describe('AutenticacionServicio', () => {
 
     expect(resultado.usuario.rol).toBe(Rol.BECARIO);
     expect(resultado.usuario.becario_id).toBe(10);
+    expect((resultado.usuario as any).horario_semanal).toEqual({
+      martes: '08:00 - 13:00',
+      jueves: '08:00 - 13:00',
+    });
+    expect((resultado.usuario as any).horarios_apoyo).toHaveLength(1);
+    expect((resultado.usuario as any).horarios_apoyo[0].dia_semana).toBe(2);
+    expect((resultado.usuario as any).modalidad_pasajes).toBe('ida_y_vuelta');
   });
 
   it('debe iniciar sesión exitosamente utilizando un correo alternativo vinculado al usuario', async () => {

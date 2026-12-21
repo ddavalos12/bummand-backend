@@ -131,7 +131,7 @@ export class UsuariosServicio {
   async obtenerPorIdConRelaciones(id: number): Promise<Usuario | null> {
     return this.usuarioRepositorio.findOne({
       where: { id },
-      relations: { becario: true, correos_adicionales: true },
+      relations: { becario: { horarios_apoyo: true }, correos_adicionales: true },
     });
   }
 
@@ -148,13 +148,13 @@ export class UsuariosServicio {
         { correo: correo_limpio },
         { correo_alternativo: correo_limpio },
       ],
-      relations: { becario: true, correos_adicionales: true },
+      relations: { becario: { horarios_apoyo: true }, correos_adicionales: true },
     });
 
     if (!usuario) {
       usuario = await this.usuarioRepositorio.findOne({
         where: { correo },
-        relations: { becario: true },
+        relations: { becario: { horarios_apoyo: true } },
       });
     }
 
@@ -341,7 +341,7 @@ export class UsuariosServicio {
   async obtenerMiPerfilCompleto(usuario_id: number) {
     const usuario = await this.usuarioRepositorio.findOne({
       where: { id: usuario_id },
-      relations: { correos_adicionales: true, becario: true },
+      relations: { correos_adicionales: true, becario: { horarios_apoyo: true } },
     });
     if (!usuario) {
       throw new NotFoundException('Usuario no encontrado');
@@ -351,8 +351,22 @@ export class UsuariosServicio {
     if (!becario && this.becarioRepositorio) {
       becario = (await this.becarioRepositorio.findOne({
         where: { usuario_id },
+        relations: { horarios_apoyo: true },
       })) as any;
     }
+
+    const horarios_apoyo_activos = Array.isArray(becario?.horarios_apoyo)
+      ? becario.horarios_apoyo
+          .filter((h) => h.activo !== false)
+          .map((h) => ({
+            id: h.id,
+            dia_semana: h.dia_semana,
+            hora_inicio: h.hora_inicio,
+            hora_fin: h.hora_fin,
+            turno: h.turno ?? null,
+            activo: h.activo !== false,
+          }))
+      : [];
 
     const becario_datos = becario
       ? {
@@ -365,6 +379,9 @@ export class UsuariosServicio {
           carrera: becario.carrera ?? null,
           semestre: becario.modalidad_carrera ?? (becario as any).semestre ?? null,
           modalidad_pasajes: becario.modalidad_pasajes ?? null,
+          configuracion_pasajes_actividades: becario.configuracion_pasajes_actividades ?? null,
+          horario_semanal: becario.horario_semanal ?? null,
+          horarios_apoyo: horarios_apoyo_activos,
           horas_meta_mes: (becario as any).horas_meta_mes ?? 80,
           supervisor_id: becario.supervisor_id ?? null,
         }
@@ -390,6 +407,9 @@ export class UsuariosServicio {
       carrera: becario_datos?.carrera ?? null,
       semestre: becario_datos?.semestre ?? null,
       modalidad_pasajes: becario_datos?.modalidad_pasajes ?? null,
+      configuracion_pasajes_actividades: becario_datos?.configuracion_pasajes_actividades ?? null,
+      horario_semanal: becario_datos?.horario_semanal ?? null,
+      horarios_apoyo: becario_datos?.horarios_apoyo ?? [],
       horas_meta_mes: becario_datos?.horas_meta_mes ?? (becario_datos ? 80 : null),
       supervisor_id: becario_datos?.supervisor_id ?? null,
     };

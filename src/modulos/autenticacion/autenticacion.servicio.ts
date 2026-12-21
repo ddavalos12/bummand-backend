@@ -38,6 +38,18 @@ export class AutenticacionServicio {
       becario_id: ficha ? ficha.id : null,
     };
     if (!ficha) return base;
+    const horarios_apoyo = Array.isArray(ficha.horarios_apoyo)
+      ? ficha.horarios_apoyo
+          .filter((horario) => horario.activo !== false)
+          .map((horario) => ({
+            id: horario.id,
+            dia_semana: horario.dia_semana,
+            hora_inicio: horario.hora_inicio,
+            hora_fin: horario.hora_fin,
+            turno: horario.turno ?? null,
+            activo: horario.activo !== false,
+          }))
+      : [];
     return {
       ...base,
       ci: ficha.ci ?? null,
@@ -47,6 +59,10 @@ export class AutenticacionServicio {
       carrera: ficha.carrera ?? null,
       universidad: ficha.universidad ?? null,
       semestre: ficha.modalidad_carrera ?? null,
+      horario_semanal: ficha.horario_semanal ?? null,
+      horarios_apoyo,
+      modalidad_pasajes: ficha.modalidad_pasajes ?? 'ida_y_vuelta',
+      configuracion_pasajes_actividades: ficha.configuracion_pasajes_actividades ?? null,
     };
   }
 
