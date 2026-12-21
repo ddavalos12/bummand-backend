@@ -917,4 +917,202 @@ describe('PdfServicio - Planillas Oficiales de Donación (Refrigerio y Transport
       }
     });
   });
+
+  describe('Expediente de Pasajes Individual y Kárdex de Asistencia (corrección reportes cliente)', () => {
+    it('incluye recorridos de solicitudes en borrador con periodo legible "Diciembre 2026" al consultar con mes "2026-12", calcula 80% exacto y muestra el mentor real', async () => {
+      const becario_daniel = {
+        id: 2,
+        usuario_id: 22,
+        ci: '9107373 LP',
+        carrera: 'Ingeniería de Sistemas',
+        universidad: 'UMSA',
+        lugar_practica: { nombre: 'Oficina Central Diaconía IFD - El Alto' },
+        usuario: { nombre: 'Daniel Davalos Quiñonez' },
+        supervisor: { nombre: 'Franz Raul Salazar Vasquez' },
+      };
+
+      const recorridos_daniel = [
+        { id: 101, fecha: '2026-11-24', tramo: 'ida', origen: 'Ceja', destino: 'Oficina Central', tarifa: 5.5, tipo_actividad: 'practicas', medio_transporte: 'Minibús', solicitud: { id: 15, becario_id: 2, periodo: 'Diciembre 2026', estado: EstadoSolicitud.BORRADOR } },
+        { id: 102, fecha: '2026-11-24', tramo: 'vuelta', origen: 'Oficina Central', destino: 'Ceja', tarifa: 5.5, tipo_actividad: 'practicas', medio_transporte: 'Minibús', solicitud: { id: 15, becario_id: 2, periodo: 'Diciembre 2026', estado: EstadoSolicitud.BORRADOR } },
+        { id: 103, fecha: '2026-11-26', tramo: 'ida', origen: 'Ceja', destino: 'Oficina Central', tarifa: 5.5, tipo_actividad: 'practicas', medio_transporte: 'Minibús', solicitud: { id: 15, becario_id: 2, periodo: 'Diciembre 2026', estado: EstadoSolicitud.BORRADOR } },
+        { id: 104, fecha: '2026-11-26', tramo: 'vuelta', origen: 'Oficina Central', destino: 'Ceja', tarifa: 5.5, tipo_actividad: 'practicas', medio_transporte: 'Minibús', solicitud: { id: 15, becario_id: 2, periodo: 'Diciembre 2026', estado: EstadoSolicitud.BORRADOR } },
+        { id: 105, fecha: '2026-12-01', tramo: 'ida', origen: 'Ceja', destino: 'Oficina Central', tarifa: 5.5, tipo_actividad: 'practicas', medio_transporte: 'Minibús', solicitud: { id: 15, becario_id: 2, periodo: 'Diciembre 2026', estado: EstadoSolicitud.BORRADOR } },
+        { id: 106, fecha: '2026-12-01', tramo: 'vuelta', origen: 'Oficina Central', destino: 'Ceja', tarifa: 5.5, tipo_actividad: 'practicas', medio_transporte: 'Minibús', solicitud: { id: 15, becario_id: 2, periodo: 'Diciembre 2026', estado: EstadoSolicitud.BORRADOR } },
+        { id: 107, fecha: '2026-12-08', tramo: 'ida', origen: 'Ceja', destino: 'Oficina Central', tarifa: 5.5, tipo_actividad: 'practicas', medio_transporte: 'Minibús', solicitud: { id: 15, becario_id: 2, periodo: 'Diciembre 2026', estado: EstadoSolicitud.BORRADOR } },
+        { id: 108, fecha: '2026-12-08', tramo: 'vuelta', origen: 'Oficina Central', destino: 'Ceja', tarifa: 5.5, tipo_actividad: 'practicas', medio_transporte: 'Minibús', solicitud: { id: 15, becario_id: 2, periodo: 'Diciembre 2026', estado: EstadoSolicitud.BORRADOR } },
+        { id: 109, fecha: '2026-12-14', tramo: 'ida', origen: 'Ceja', destino: 'Oficina Central', tarifa: 5.5, tipo_actividad: 'practicas', medio_transporte: 'Minibús', solicitud: { id: 15, becario_id: 2, periodo: 'Diciembre 2026', estado: EstadoSolicitud.BORRADOR } },
+        { id: 110, fecha: '2026-12-14', tramo: 'vuelta', origen: 'Oficina Central', destino: 'Ceja', tarifa: 5.5, tipo_actividad: 'practicas', medio_transporte: 'Minibús', solicitud: { id: 15, becario_id: 2, periodo: 'Diciembre 2026', estado: EstadoSolicitud.BORRADOR } },
+        { id: 111, fecha: '2026-12-15', tramo: 'ida', origen: 'Rechazado', destino: 'No Contar', tarifa: 50, tipo_actividad: 'practicas', medio_transporte: 'Minibús', solicitud: { id: 16, becario_id: 2, periodo: 'Diciembre 2026', estado: EstadoSolicitud.RECHAZADO } },
+      ];
+
+      const servicio_pdf = new PdfServicio(
+        undefined,
+        undefined,
+        undefined,
+        { findOne: jest.fn().mockResolvedValue(becario_daniel) } as never,
+        undefined,
+        { createQueryBuilder: jest.fn().mockReturnValue(crearConstructorConsultaMock(recorridos_daniel)) } as never,
+      );
+
+      const espia_pdf = jest
+        .spyOn(servicio_pdf, 'generarPdf')
+        .mockResolvedValue(Buffer.from('PDF_EXPEDIENTE_OK'));
+
+      const res = await servicio_pdf.generarExpedienteRecorridosEstudiantePdf({
+        becario_id: 2,
+        mes: '2026-12',
+      });
+
+      expect(res.bufer.toString()).toBe('PDF_EXPEDIENTE_OK');
+      const html = espia_pdf.mock.calls[0][0];
+      expect(html).toContain('Daniel Davalos Quiñonez');
+      expect(html).toContain('Bs 55.00');
+      expect(html).toContain('Bs 44.00');
+      expect(html).toContain('2026-11-24');
+      expect(html).toContain('2026-12-14');
+      expect(html).not.toContain('No Contar');
+      expect(html).toContain('Franz Raul Salazar Vasquez');
+      expect(html).toContain('MENTOR ASIGNADO BUMAND');
+      expect(html).not.toContain('Lic. Angel Javier Ali Paz');
+    });
+
+    it('calcula horas exactas al segundo (10:00:00 -> 13:21:00 = 03:21:00), muestra Hora Inicio/Hora Fin/Horas Totales, deduplica filas idénticas y usa el mentor real', async () => {
+      const becario_aydee = {
+        id: 7,
+        usuario_id: 37,
+        ci: '8345120 LP',
+        carrera: 'Contaduría Pública',
+        universidad: 'UMSA',
+        lugar_practica: { nombre: 'Agencia El Alto' },
+        usuario: { nombre: 'Aydee Ruth Ali Condori' },
+        supervisor: { nombre: 'Elsa Quinteros Aquino' },
+        horario_semanal: { lun: '10:00-14:00', mie: '10:00-14:00' },
+        horarios_apoyo: [],
+      };
+
+      const asistencias_aydee = [
+        {
+          id: 501,
+          becario_id: 7,
+          fecha: '2026-12-03',
+          tipo: 'practicas',
+          hora_ingreso: '10:00:00',
+          hora_salida: '13:21:00',
+          horas_trabajadas: 3.35, // Decimal redondeado que antes causaba imprecisiones
+          minutos_retraso: 0,
+          dentro_de_radio: true,
+        },
+        // Fila duplicada idéntica en la misma fecha y horario (como el caso reportado en Carlos)
+        {
+          id: 502,
+          becario_id: 7,
+          fecha: '2026-12-03',
+          tipo: 'practicas',
+          hora_ingreso: '10:00:00',
+          hora_salida: '13:21:00',
+          horas_trabajadas: 3.35,
+          minutos_retraso: 0,
+          dentro_de_radio: true,
+        },
+        // Registro con ingreso pero sin hora_salida -> debe mostrar — y 00:00:00
+        {
+          id: 503,
+          becario_id: 7,
+          fecha: '2026-12-05',
+          tipo: 'practicas',
+          hora_ingreso: '09:15:00',
+          hora_salida: null,
+          horas_trabajadas: 4.0,
+          minutos_retraso: 0,
+          dentro_de_radio: true,
+        },
+        // Segunda jornada completa exacta: 08:30:00 -> 12:45:30 = 04:15:30
+        {
+          id: 504,
+          becario_id: 7,
+          fecha: '2026-12-08',
+          tipo: 'practicas',
+          hora_ingreso: '08:30:00',
+          hora_salida: '12:45:30',
+          horas_trabajadas: 4.26, // 4.26*3600 = 04:15:36 (artefacto de 6s/12s si se usara decimal)
+          minutos_retraso: 0,
+          dentro_de_radio: true,
+        },
+      ];
+
+      const servicio_pdf = new PdfServicio(
+        undefined,
+        undefined,
+        { createQueryBuilder: jest.fn().mockReturnValue(crearConstructorConsultaMock(asistencias_aydee)) } as never,
+        { findOne: jest.fn().mockResolvedValue(becario_aydee) } as never,
+      );
+
+      const espia_pdf = jest
+        .spyOn(servicio_pdf, 'generarPdf')
+        .mockResolvedValue(Buffer.from('PDF_KARDEX_OK'));
+
+      const res = await servicio_pdf.generarAsistenciaMensualEstudiantePdf({
+        becario_id: 7,
+        mes: '2026-12',
+      });
+
+      expect(res.bufer.toString()).toBe('PDF_KARDEX_OK');
+      const html = espia_pdf.mock.calls[0][0];
+
+      // Columnas claras: Tipo / Actividad, Hora Inicio, Hora Fin, Horas Totales, Estado
+      expect(html).toContain('Tipo / Actividad');
+      expect(html).toContain('Hora Inicio');
+      expect(html).toContain('Hora Fin');
+      expect(html).toContain('Horas Totales');
+      expect(html).not.toContain('Hora Prog.');
+      expect(html).not.toContain('Hora GPS');
+
+      // Cálculo exacto: 03:21:00 + 00:00:00 + 04:15:30 = 07:36:30 (NO 04:15:36 ni duplicado 10:57:30)
+      expect(html).toContain('10:00:00');
+      expect(html).toContain('13:21:00');
+      expect(html).toContain('03:21:00');
+      expect(html).toContain('04:15:30');
+      expect(html).not.toContain('04:15:36');
+      expect(html).toContain('07:36:30');
+      expect(html).toContain('Sin salida');
+
+      // Deduplicación: 2026-12-03 debe aparecer exactamente 1 vez en tbody
+      const tbody_match = html.match(/<tbody>([\s\S]*?)<\/tbody>/);
+      expect(tbody_match).not.toBeNull();
+      const apariciones_dic03 = (tbody_match![1].match(/2026-12-03/g) || []).length;
+      expect(apariciones_dic03).toBe(1);
+
+      // Horario real del becario y mentor real (nunca Angel Javier Ali Paz para Aydee)
+      expect(html).toContain('Lun 10:00-14:00 · Mié 10:00-14:00');
+      expect(html).toContain('Elsa Quinteros Aquino');
+      expect(html).toContain('MENTOR ASIGNADO BUMAND');
+      expect(html).not.toContain('Lic. Angel Javier Ali Paz');
+    });
+
+    it('usa fallback limpio "Mentor / Supervisor Asignado" cuando el becario no tiene supervisor vinculado y no hardcodea Angel Javier Ali Paz en reportes generales', async () => {
+      const becario_sin_mentor = {
+        id: 99,
+        usuario: { nombre: 'Becario Sin Mentor' },
+        supervisor: null,
+      };
+      const servicio_pdf = new PdfServicio(
+        undefined,
+        undefined,
+        { createQueryBuilder: jest.fn().mockReturnValue(crearConstructorConsultaMock([])) } as never,
+        { findOne: jest.fn().mockResolvedValue(becario_sin_mentor) } as never,
+      );
+      const espia_pdf = jest
+        .spyOn(servicio_pdf, 'generarPdf')
+        .mockResolvedValue(Buffer.from('PDF_FALLBACK_OK'));
+
+      await servicio_pdf.generarAsistenciaMensualEstudiantePdf({
+        becario_id: 99,
+        mes: '2026-12',
+      });
+
+      const html = espia_pdf.mock.calls[0][0];
+      expect(html).toContain('Mentor / Supervisor Asignado');
+      expect(html).not.toContain('Lic. Angel Javier Ali Paz');
+    });
+  });
 });

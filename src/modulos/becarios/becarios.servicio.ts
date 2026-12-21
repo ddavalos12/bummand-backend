@@ -208,7 +208,13 @@ export class BecariosServicio {
   async obtener(id: number, usuario: Usuario): Promise<Becario> {
     const becario = await this.becarioRepositorio.findOne({
       where: { id },
-      relations: { usuario: true, supervisor: true, lugar_practica: true, iglesia: true },
+      relations: {
+        usuario: true,
+        supervisor: true,
+        lugar_practica: true,
+        iglesia: true,
+        horarios_apoyo: true,
+      },
     });
 
     if (!becario) throw new NotFoundException('Becario no encontrado');

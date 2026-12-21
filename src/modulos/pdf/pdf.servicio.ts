@@ -7,7 +7,8 @@ import { AsistenciaEvento } from '../eventos/entidades/asistencia-evento.entidad
 import { RegistroAsistencia, TipoAsistencia } from '../asistencia/entidades/registro-asistencia.entidad';
 import { Multa } from '../asistencia/entidades/multa.entidad';
 import { Becario } from '../becarios/entidades/becario.entidad';
-import { SolicitudPasajes } from '../pasajes/entidades/solicitud-pasaje.entidad';
+import { HorarioApoyo } from '../becarios/entidades/horario-apoyo.entidad';
+import { EstadoSolicitud, SolicitudPasajes } from '../pasajes/entidades/solicitud-pasaje.entidad';
 import { Recorrido, Tramo } from '../pasajes/entidades/recorrido.entidad';
 import { esActividadReembolsablePasaje } from '../pasajes/pasajes.servicio';
 import { Refrigerio } from '../refrigerios/entidades/refrigerio.entidad';
@@ -59,6 +60,147 @@ export const CATALOGO_FIRMANTES_INSTITUCIONALES: Record<
 };
 
 export const MESES_ESPANOL: readonly string[] = NOMBRES_MESES_ESPANOL;
+
+const NOMBRES_DIAS_CORTOS = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'] as const;
+
+export function normalizarTextoPeriodo(valor?: string | null): string {
+  return String(valor || '')
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[_-]+/g, ' ')
+    .replace(/\s+/g, ' ');
+}
+
+export function construirVariantesPeriodo(anio: number, mes_num: number): Set<string> {
+  const mes_pad = String(mes_num).padStart(2, '0');
+  const mes_largo = MESES_ESPANOL[mes_num - 1] || '';
+  const mes_corto = mes_largo.slice(0, 3);
+  return new Set(
+    [
+      `${anio}-${mes_pad}`,
+      `${anio} ${mes_pad}`,
+      `${anio}-${mes_num}`,
+      `${mes_largo} ${anio}`,
+      `${mes_corto} ${anio}`,
+    ]
+      .map((v) => normalizarTextoPeriodo(v))
+      .filter(Boolean),
+  );
+}
+
+export function formatearHorarioPracticaBecario(
+  horario_semanal?: Record<string, string> | null,
+  horarios_apoyo?: HorarioApoyo[] | null,
+): string {
+  const activos = (horarios_apoyo || [])
+    .filter((h) => h && h.activo !== false && h.hora_inicio && h.hora_fin)
+    .sort((a, b) => Number(a.dia_semana) - Number(b.dia_semana));
+
+  if (activos.length > 0) {
+    return activos
+      .map((h) => {
+        const dia = NOMBRES_DIAS_CORTOS[Number(h.dia_semana)] || `Día ${h.dia_semana}`;
+        const ini = String(h.hora_inicio).slice(0, 5);
+        const fin = String(h.hora_fin).slice(0, 5);
+        return `${dia} ${ini}-${fin}`;
+      })
+      .join(' · ');
+  }
+
+  if (horario_semanal && typeof horario_semanal === 'object') {
+    const orden_dias: Array<{ claves: string[]; etiqueta: string }> = [
+      { claves: ['lun', 'lunes'], etiqueta: 'Lun' },
+      { claves: ['mar', 'martes'], etiqueta: 'Mar' },
+      { claves: ['mie', 'miercoles', 'miércoles'], etiqueta: 'Mié' },
+      { claves: ['jue', 'jueves'], etiqueta: 'Jue' },
+      { claves: ['vie', 'viernes'], etiqueta: 'Vie' },
+      { claves: ['sab', 'sabado', 'sábado'], etiqueta: 'Sáb' },
+      { claves: ['dom', 'domingo'], etiqueta: 'Dom' },
+    ];
+    const partes: string[] = [];
+    for (const dia of orden_dias) {
+      let valor: string | undefined;
+      for (const clave of dia.claves) {
+        const candidato = horario_semanal[clave] || horario_semanal[clave.toUpperCase()];
+        if (typeof candidato === 'string' && candidato.trim() && candidato.trim() !== '-' && candidato.trim() !== '—') {
+          valor = candidato.trim();
+          break;
+        }
+      }
+      if (valor) {
+        partes.push(`${dia.etiqueta} ${valor}`);
+      }
+    }
+    if (partes.length > 0) {
+      return partes.join(' · ');
+    }
+  }
+
+  return 'Horario flexible de prácticas (Meta: 9h/sem · 36h/mes)';
+}
+
+export function calcularSegundosAsistenciaExactos(registro: {
+  tipo?: string | null;
+  hora_ingreso?: string | null;
+  hora_salida?: string | null;
+  horas_trabajadas?: number | string | null;
+}): number {
+  if (registro.tipo === TipoAsistencia.ESCUELA_LIDERES) {
+    return 0;
+  }
+  const ingreso = String(registro.hora_ingreso || '').trim();
+  const salida = String(registro.hora_salida || '').trim();
+  if (ingreso && salida) {
+    return calcularSegundosEntreHoras(ingreso, salida);
+  }
+  if (ingreso && !salida) {
+    return 0;
+  }
+  const horas_num = Number(registro.horas_trabajadas || 0);
+  if (!Number.isNaN(horas_num) && horas_num > 0) {
+    return Math.round(horas_num * 3600);
+  }
+  return 0;
+}
+
+export function deduplicarRegistrosAsistencia<
+  T extends {
+    id?: number | null;
+    fecha?: Date | string | null;
+    tipo?: string | null;
+    hora_ingreso?: string | null;
+    hora_salida?: string | null;
+  },
+>(registros: T[]): T[] {
+  const ids_vistos = new Set<number>();
+  const claves_vistas = new Set<string>();
+  const resultado: T[] = [];
+
+  for (const reg of registros) {
+    const id_num = Number(reg.id);
+    if (Number.isFinite(id_num) && id_num > 0) {
+      if (ids_vistos.has(id_num)) continue;
+      ids_vistos.add(id_num);
+    }
+
+    const fecha_iso = extraerFechaIsoSinDesfase(reg.fecha) || String(reg.fecha || '').slice(0, 10);
+    const tipo_norm = String(reg.tipo || TipoAsistencia.PRACTICAS).trim().toLowerCase();
+    const ingreso_norm = String(reg.hora_ingreso || '').trim();
+    const salida_norm = String(reg.hora_salida || '').trim();
+
+    if (fecha_iso && ingreso_norm) {
+      const clave = `${fecha_iso}|${tipo_norm}|${ingreso_norm}|${salida_norm}`;
+      if (claves_vistas.has(clave)) continue;
+      claves_vistas.add(clave);
+    }
+
+    resultado.push(reg);
+  }
+
+  return resultado;
+}
 
 export function separarNombresYApellidos(nombre_completo: string): {
   nombres: string;
@@ -1239,7 +1381,10 @@ export class PdfServicio {
     const universidad_estudiante = becario?.universidad || 'Sin especificar';
     const sede_estudiante =
       becario?.lugar_practica?.nombre || becario?.ubicacion || 'Oficina Central Bloque A';
-    const supervisor_nombre = becario?.supervisor?.nombre || 'Sin asignar';
+    const supervisor_nombre =
+      becario?.supervisor?.nombre?.trim() || 'Mentor / Supervisor Asignado';
+    const variantes_periodo = construirVariantesPeriodo(anio, mes_num);
+    const becario_id_objetivo = becario ? becario.id : opciones.becario_id;
 
     let recorridos_db: Recorrido[] = [];
     let solicitud_db: SolicitudPasajes | null = null;
@@ -1258,26 +1403,102 @@ export class PdfServicio {
       const qb = this.recorrido_repo
         .createQueryBuilder('recorrido')
         .leftJoinAndSelect('recorrido.solicitud', 'solicitud')
-        .where('(solicitud.becario_id = :bId OR solicitud.becario_id = :uId)', {
-          bId: becario ? becario.id : opciones.becario_id,
-          uId: becario?.usuario_id || opciones.becario_id,
-        })
-        .andWhere('recorrido.fecha >= :inicio AND recorrido.fecha <= :fin', {
-          inicio: fecha_inicio,
-          fin: fecha_fin,
-        })
+        .where(
+          becario
+            ? 'solicitud.becario_id = :bId'
+            : '(solicitud.becario_id = :bId OR solicitud.becario_id = :uId)',
+          {
+            bId: becario_id_objetivo,
+            uId: becario?.usuario_id || opciones.becario_id,
+          },
+        )
+        .andWhere(
+          "COALESCE(LOWER(CAST(solicitud.estado AS TEXT)), '') <> :estadoRechazado",
+          { estadoRechazado: EstadoSolicitud.RECHAZADO },
+        )
         .orderBy('recorrido.fecha', 'ASC')
         .addOrderBy('recorrido.id', 'ASC');
+
+      qb.andWhere(
+        "((recorrido.fecha >= :inicio AND recorrido.fecha <= :fin) OR LOWER(TRIM(COALESCE(solicitud.periodo, ''))) IN (:...periodos))",
+        {
+          inicio: fecha_inicio,
+          fin: fecha_fin,
+          periodos: Array.from(variantes_periodo),
+        },
+      );
 
       recorridos_db = await qb.getMany();
     }
 
-    const hubo_registros_db = recorridos_db.length > 0;
-    const recorridos_reembolsables = recorridos_db.filter((r) =>
-      esActividadReembolsablePasaje(
+    if (
+      recorridos_db.length === 0 &&
+      this.solicitud_pasajes_repo &&
+      typeof this.solicitud_pasajes_repo.find === 'function'
+    ) {
+      const solicitudes_becario = await this.solicitud_pasajes_repo.find({
+        where: { becario_id: becario_id_objetivo },
+        relations: { recorridos: true },
+        order: { created_at: 'DESC' },
+      });
+
+      const filtrados_por_solicitud: Recorrido[] = [];
+      for (const sol of solicitudes_becario || []) {
+        const estado_sol = String(sol.estado || '').trim().toLowerCase();
+        if (estado_sol === EstadoSolicitud.RECHAZADO) continue;
+        const coincide_periodo_sol = variantes_periodo.has(
+          normalizarTextoPeriodo(sol.periodo),
+        );
+        for (const rec of sol.recorridos || []) {
+          const fecha_r = extraerFechaIsoSinDesfase(rec.fecha);
+          const en_rango = Boolean(
+            fecha_r && fecha_r >= fecha_inicio && fecha_r <= fecha_fin,
+          );
+          if (coincide_periodo_sol || en_rango) {
+            filtrados_por_solicitud.push({
+              ...rec,
+              solicitud: rec.solicitud || sol,
+            } as Recorrido);
+          }
+        }
+      }
+      recorridos_db = filtrados_por_solicitud;
+    }
+
+    const ids_recorridos_vistos = new Set<number>();
+    const recorridos_filtrados = recorridos_db.filter((r) => {
+      const estado_sol = String(r.solicitud?.estado || '').trim().toLowerCase();
+      if (estado_sol === EstadoSolicitud.RECHAZADO) {
+        return false;
+      }
+      const fecha_r = extraerFechaIsoSinDesfase(r.fecha);
+      const en_rango = Boolean(
+        fecha_r && fecha_r >= fecha_inicio && fecha_r <= fecha_fin,
+      );
+      const coincide_periodo_sol = Boolean(
+        r.solicitud?.periodo &&
+          variantes_periodo.has(normalizarTextoPeriodo(r.solicitud.periodo)),
+      );
+      if (!opciones.solicitud_id && !en_rango && !coincide_periodo_sol) {
+        return false;
+      }
+      if (r.id) {
+        if (ids_recorridos_vistos.has(r.id)) return false;
+        ids_recorridos_vistos.add(r.id);
+      }
+      return esActividadReembolsablePasaje(
         r.tipo_actividad || (r as { tipoActividad?: string }).tipoActividad,
-      ),
-    );
+      );
+    });
+
+    recorridos_filtrados.sort((a, b) => {
+      const fa = extraerFechaIsoSinDesfase(a.fecha) || '';
+      const fb = extraerFechaIsoSinDesfase(b.fecha) || '';
+      if (fa !== fb) return fa.localeCompare(fb);
+      return Number(a.id || 0) - Number(b.id || 0);
+    });
+
+    const recorridos_reembolsables = recorridos_filtrados;
 
     const nombres_dias = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
 
@@ -1711,11 +1932,22 @@ export class PdfServicio {
           <div class="meta-box" style="margin-top: 12px;">
             <div class="meta-col">
               <div class="meta-item"><strong>Registrado en sistema por:</strong> ${datos.nombre_estudiante} (Estudiante Becario · C.I. ${datos.ci_estudiante})</div>
-              <div class="meta-item"><strong>Revisado / Aprobado en sistema por:</strong> ${datos.supervisor_nombre} (Mentor Institucional · ${datos.sede_estudiante})</div>
+              <div class="meta-item"><strong>Revisado / Aprobado en sistema por:</strong> ${datos.supervisor_nombre} (Mentor Asignado BUMAND · ${datos.sede_estudiante})</div>
             </div>
             <div class="meta-col">
-              <div class="meta-item"><strong>Convalidación Institucional:</strong> Lic. Coordinación Nacional BUMAND (Visto Bueno y Liquidación · Fundación Diaconía FRIF-IFD)</div>
+              <div class="meta-item"><strong>Convalidación Institucional:</strong> Directiva Diaconía FRIF-IFD (Visto Bueno y Liquidación · Contabilidad y RSD)</div>
               <div class="meta-item"><strong>Fecha y Hora de emisión:</strong> ${fecha_actual.toLocaleDateString('es-BO')} ${fecha_actual.toLocaleTimeString('es-BO', { hour: '2-digit', minute: '2-digit' })}</div>
+            </div>
+          </div>
+
+          <div class="firmas-row">
+            <div class="firma-col">
+              <div class="firma-linea">${datos.supervisor_nombre}</div>
+              <div class="firma-cargo">MENTOR ASIGNADO BUMAND</div>
+            </div>
+            <div class="firma-col">
+              <div class="firma-linea">Directiva Diaconía FRIF-IFD</div>
+              <div class="firma-cargo">CONFORMIDAD INSTITUCIONAL</div>
             </div>
           </div>
 
@@ -1748,48 +1980,58 @@ export class PdfServicio {
     if (this.becario_repo) {
       becario = await this.becario_repo.findOne({
         where: [{ id: opciones.becario_id }, { usuario_id: opciones.becario_id }],
-        relations: { usuario: true, supervisor: true, lugar_practica: true, iglesia: true },
+        relations: {
+          usuario: true,
+          supervisor: true,
+          lugar_practica: true,
+          iglesia: true,
+          horarios_apoyo: true,
+        },
       });
-      if (!becario) {
-        becario = await this.becario_repo.findOne({
-          where: {},
-          order: { id: 'ASC' },
-          relations: { usuario: true, supervisor: true, lugar_practica: true, iglesia: true },
-        });
-      }
     }
 
     const nombre_estudiante =
       becario?.usuario?.nombre || becario?.nombre || `Estudiante BUMAND #${opciones.becario_id}`;
-    const ci_estudiante = becario?.ci || '9943280 LP';
-    const carrera_estudiante = becario?.carrera || 'Economía';
-    const universidad_estudiante = becario?.universidad || 'Universidad Mayor de San Andrés';
+    const ci_estudiante = becario?.ci || 'S/N';
+    const carrera_estudiante = becario?.carrera || 'Sin especificar';
+    const universidad_estudiante = becario?.universidad || 'Sin especificar';
     const sede_estudiante =
       becario?.lugar_practica?.nombre || becario?.ubicacion || 'Oficina Central Bloque A';
-    const supervisor_nombre = becario?.supervisor?.nombre || 'Lic. Angel Javier Ali Paz';
+    const supervisor_nombre =
+      becario?.supervisor?.nombre?.trim() || 'Mentor / Supervisor Asignado';
+    const horario_practica = formatearHorarioPracticaBecario(
+      becario?.horario_semanal,
+      becario?.horarios_apoyo,
+    );
 
     let asistencias_db: RegistroAsistencia[] = [];
     if (this.registro_asistencia_repo) {
       const qb = this.registro_asistencia_repo
         .createQueryBuilder('asistencia')
         .leftJoinAndSelect('asistencia.becario', 'becario')
-        .where('(asistencia.becario_id = :bId OR becario.usuario_id = :uId)', {
-          bId: becario ? becario.id : opciones.becario_id,
-          uId: becario?.usuario_id || opciones.becario_id,
-        })
+        .where(
+          becario
+            ? 'asistencia.becario_id = :bId'
+            : '(asistencia.becario_id = :bId OR becario.usuario_id = :uId)',
+          {
+            bId: becario ? becario.id : opciones.becario_id,
+            uId: becario?.usuario_id || opciones.becario_id,
+          },
+        )
         .andWhere('asistencia.fecha >= :inicio AND asistencia.fecha <= :fin', {
           inicio: fecha_inicio,
           fin: fecha_fin,
         })
         .orderBy('asistencia.fecha', 'ASC')
-        .addOrderBy('asistencia.hora_ingreso', 'ASC');
+        .addOrderBy('asistencia.hora_ingreso', 'ASC')
+        .addOrderBy('asistencia.id', 'ASC');
 
-      asistencias_db = await qb.getMany();
+      asistencias_db = deduplicarRegistrosAsistencia(await qb.getMany());
     }
 
     const nombres_dias = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
 
-    let items_render = asistencias_db.map((a, idx) => {
+    const items_render = asistencias_db.map((a, idx) => {
       const fecha_fmt = extraerFechaIsoSinDesfase(a.fecha) || fecha_inicio;
       const [anio_a, mes_a, dia_a] = fecha_fmt.split('-').map(Number);
       const fecha_utc = new Date(Date.UTC(anio_a, mes_a - 1, dia_a, 12, 0, 0));
@@ -1801,25 +2043,20 @@ export class PdfServicio {
           ? 'Escuela de Líderes'
           : 'Acciones de Servicio';
       const previsto =
-        a.hora_prevista || (a.tipo === TipoAsistencia.ESCUELA_LIDERES ? '14:30:00' : '08:00:00');
-      const ingreso = a.hora_ingreso || '08:00:00';
-      const salida = a.hora_salida || null;
+        a.hora_prevista || (a.tipo === TipoAsistencia.ESCUELA_LIDERES ? '14:30:00' : '—');
+      const ingreso_limpio = String(a.hora_ingreso || '').trim();
+      const salida_limpia = String(a.hora_salida || '').trim();
+      const ingreso = ingreso_limpio || '—';
+      const salida = salida_limpia || '—';
       const retraso_m = a.minutos_retraso || 0;
-      const segundos_item =
-        a.tipo === TipoAsistencia.ESCUELA_LIDERES
-          ? 0
-          : a.hora_ingreso && a.hora_salida
-          ? calcularSegundosEntreHoras(a.hora_ingreso, a.hora_salida) ||
-            Math.round(Number(a.horas_trabajadas || 0) * 3600)
-          : Math.round(Number(a.horas_trabajadas || 0) * 3600);
-      const horas = Number((segundos_item / 3600).toFixed(2));
-      const horas_hms =
-        a.tipo !== TipoAsistencia.ESCUELA_LIDERES && !a.hora_salida && segundos_item === 0
-          ? 'En curso'
-          : formatearSegundosAHhmmss(segundos_item);
+      const segundos_item = calcularSegundosAsistenciaExactos(a);
+      const horas = Number((segundos_item / 3600).toFixed(4));
+      const horas_hms = formatearSegundosAHhmmss(segundos_item);
       const dist_gps = a.dentro_de_radio ? 'Conforme (<50m)' : 'Fuera Geocerca';
       const estado =
-        retraso_m > 0
+        !salida_limpia && ingreso_limpio && a.tipo !== TipoAsistencia.ESCUELA_LIDERES
+          ? 'Sin salida'
+          : retraso_m > 0
           ? `Tardanza (+${retraso_m}m)`
           : a.confirmado_organizador
           ? 'Conforme (Confirmado)'
@@ -1833,7 +2070,7 @@ export class PdfServicio {
         sede: a.bloque || sede_estudiante,
         hora_prevista: previsto,
         hora_ingreso: ingreso,
-        hora_salida: salida || 'En curso',
+        hora_salida: salida,
         retraso_m,
         horas,
         segundos_item,
@@ -1846,11 +2083,15 @@ export class PdfServicio {
 
     const total_dias = items_render.length;
     const total_segundos = items_render.reduce((acc, i) => acc + i.segundos_item, 0);
-    const horas_totales = Number((total_segundos / 3600).toFixed(2));
+    const horas_totales = Number((total_segundos / 3600).toFixed(4));
     const horas_totales_hms = formatearSegundosAHhmmss(total_segundos);
     const meta_horas = 36.0;
     const meta_segundos = 36 * 3600;
     const meta_horas_hms = formatearSegundosAHhmmss(meta_segundos);
+    const exceso_meta_hms =
+      total_segundos > meta_segundos
+        ? formatearSegundosAHhmmss(total_segundos - meta_segundos)
+        : undefined;
     const pct_avance = Math.round((total_segundos / meta_segundos) * 100);
     const retrasos = items_render.filter((i) => i.es_retraso);
     const asistencias_conformes = total_dias - retrasos.length;
@@ -1883,6 +2124,7 @@ export class PdfServicio {
       universidad_estudiante,
       sede_estudiante,
       supervisor_nombre,
+      horario_practica,
       mes_nombre,
       items: items_render,
       total_dias,
@@ -1890,6 +2132,7 @@ export class PdfServicio {
       horas_totales_hms,
       meta_horas,
       meta_horas_hms,
+      exceso_meta_hms,
       pct_avance,
       asistencias_conformes,
       pct_puntualidad,
@@ -1927,6 +2170,7 @@ export class PdfServicio {
     universidad_estudiante: string;
     sede_estudiante: string;
     supervisor_nombre: string;
+    horario_practica?: string;
     mes_nombre: string;
     items: Array<{
       numero: number;
@@ -1949,6 +2193,7 @@ export class PdfServicio {
     horas_totales_hms?: string;
     meta_horas: number;
     meta_horas_hms?: string;
+    exceso_meta_hms?: string;
     pct_avance: number;
     asistencias_conformes: number;
     pct_puntualidad: string;
@@ -1963,35 +2208,58 @@ export class PdfServicio {
       datos.horas_totales_hms || formatearHorasDecimalAHhmmss(datos.horas_totales);
     const meta_horas_hms =
       datos.meta_horas_hms || formatearHorasDecimalAHhmmss(datos.meta_horas);
+    const horario_practica_texto =
+      datos.horario_practica || 'Horario flexible de prácticas (Meta: 9h/sem · 36h/mes)';
 
-    const filas_html = datos.items
-      .map(
-        (it) => `
+    const filas_html =
+      datos.items.length > 0
+        ? datos.items
+            .map((it) => {
+              const clase_tipo =
+                it.tipo === 'Escuela de Líderes'
+                  ? 'badge-lideres'
+                  : it.tipo === 'Acciones de Servicio'
+                  ? 'badge-servicio'
+                  : 'badge-practicas';
+              const es_sin_salida =
+                !it.hora_salida ||
+                it.hora_salida === '—' ||
+                it.hora_salida.toLowerCase().includes('sin salida');
+              return `
         <tr style="background-color: ${it.es_retraso ? '#FEF3C7' : '#FFFFFF'};">
           <td style="text-align: center; font-weight: bold; font-family: monospace;">${it.numero}</td>
           <td style="text-align: center; font-family: monospace;">
             <strong>${it.fecha}</strong><br/>
-            <small style="color: #64748B;">${it.dia_semana} · ${it.tipo}</small>
+            <small style="color: #64748B;">${it.dia_semana}</small>
           </td>
-          <td style="text-align: center; font-family: monospace; color: #64748B;">${it.hora_prevista}</td>
+          <td style="text-align: center;">
+            <span class="badge ${clase_tipo}">${it.tipo}</span>
+          </td>
           <td style="text-align: center; font-family: monospace;">
-            <strong>${it.hora_ingreso}</strong>
+            <strong>${it.hora_ingreso || '—'}</strong>
+          </td>
+          <td style="text-align: center; font-family: monospace; color: ${
+            es_sin_salida ? '#64748B' : '#0F172A'
+          };">
+            <strong>${it.hora_salida || '—'}</strong>
           </td>
           <td style="text-align: center; font-family: monospace; font-weight: 700; color: #063A6B;">
             ${it.horas_hms || formatearHorasDecimalAHhmmss(it.horas)}
           </td>
-          <td style="text-align: center; font-family: monospace; font-weight: bold; color: ${
-            it.retraso_m > 0 ? '#B45309' : '#059669'
-          };">
-            ${it.retraso_m > 0 ? `+${it.retraso_m} min` : '0 min'}
-          </td>
           <td style="text-align: center;">
-            <span class="badge ${it.es_retraso ? 'badge-alerta' : 'badge-exito'}">${it.estado}</span>
+            <span class="badge ${it.es_retraso || es_sin_salida ? 'badge-alerta' : 'badge-exito'}">${it.estado}</span>
           </td>
         </tr>
-      `,
-      )
-      .join('');
+      `;
+            })
+            .join('')
+        : `
+        <tr>
+          <td colspan="7" style="text-align: center; padding: 14px; color: #64748B;">
+            Sin marcaciones registradas en el periodo seleccionado.
+          </td>
+        </tr>
+      `;
 
     return `
       <!DOCTYPE html>
@@ -2216,8 +2484,9 @@ export class PdfServicio {
             </div>
             <div class="meta-col">
               <div class="meta-item"><span class="meta-label">Sede de Prácticas:</span> <span class="meta-val">${datos.sede_estudiante}</span></div>
-              <div class="meta-item"><span class="meta-label">Mentor Institucional:</span> <span class="meta-val">${datos.supervisor_nombre}</span></div>
+              <div class="meta-item"><span class="meta-label">Mentor Asignado:</span> <span class="meta-val">${datos.supervisor_nombre}</span></div>
               <div class="meta-item"><span class="meta-label">Periodo Auditado:</span> <span class="meta-val">${datos.mes_nombre}</span></div>
+              <div class="meta-item"><span class="meta-label">Horario Práctica:</span> <span class="meta-val">${horario_practica_texto}</span></div>
             </div>
           </div>
 
@@ -2258,12 +2527,12 @@ export class PdfServicio {
             <thead>
               <tr>
                 <th style="width: 30px;">#</th>
-                <th style="width: 120px;">Fecha</th>
-                <th style="width: 90px;">Hora Prog.</th>
-                <th style="width: 90px;">Hora GPS</th>
-                <th style="width: 65px;">Horas</th>
-                <th style="width: 75px;">Retraso</th>
-                <th style="width: 110px;">Estado</th>
+                <th style="width: 105px;">Fecha</th>
+                <th style="width: 130px;">Tipo / Actividad</th>
+                <th style="width: 85px;">Hora Inicio</th>
+                <th style="width: 85px;">Hora Fin</th>
+                <th style="width: 90px;">Horas Totales</th>
+                <th style="width: 120px;">Estado</th>
               </tr>
             </thead>
             <tbody>
@@ -2271,16 +2540,16 @@ export class PdfServicio {
             </tbody>
             <tfoot>
               <tr class="tabla-totales">
-                <td colspan="4" style="text-align: right; padding: 6px 10px; font-size: 9px;">
-                  <strong>TOTAL HORAS ACREDITADAS EN EL MES:</strong>
+                <td colspan="5" style="text-align: right; padding: 6px 10px; font-size: 9px;">
+                  <strong>TOTAL HORAS CUMPLIDAS EN EL PERIODO:</strong>
                 </td>
                 <td style="text-align: center; font-family: monospace; font-size: 11px; font-weight: 900; color: #063A6B; padding: 6px 5px;">
                   ${horas_totales_hms}
                 </td>
-                <td colspan="2" style="text-align: center; font-size: 8.5px; color: #065F46; font-weight: bold;">
+                <td style="text-align: center; font-size: 8.5px; color: #065F46; font-weight: bold;">
                   ${
                     datos.horas_totales > datos.meta_horas
-                      ? `META SUPERADA (+${formatearHorasDecimalAHhmmss(datos.horas_totales - datos.meta_horas)}) (${datos.pct_avance}%)`
+                      ? `META SUPERADA (+${datos.exceso_meta_hms || formatearHorasDecimalAHhmmss(datos.horas_totales - datos.meta_horas)}) (${datos.pct_avance}%)`
                       : datos.horas_totales === datos.meta_horas
                       ? `META MENSUAL ALCANZADA (${datos.pct_avance}%)`
                       : `EN PROGRESO (${datos.pct_avance}%)`
@@ -2305,11 +2574,22 @@ export class PdfServicio {
           <div class="meta-box" style="margin-top: 12px;">
             <div class="meta-col">
               <div class="meta-item"><strong>Acreditado en sistema para:</strong> ${datos.nombre_estudiante} (Estudiante Becario · C.I. ${datos.ci_estudiante})</div>
-              <div class="meta-item"><strong>Revisado / Aprobado en sistema por:</strong> ${datos.supervisor_nombre} (Mentor Tutor Institucional · ${datos.sede_estudiante})</div>
+              <div class="meta-item"><strong>Revisado / Aprobado en sistema por:</strong> ${datos.supervisor_nombre} (Mentor Asignado BUMAND · ${datos.sede_estudiante})</div>
             </div>
             <div class="meta-col">
-              <div class="meta-item"><strong>Convalidación Institucional:</strong> Lic. Coordinación Nacional BUMAND (Auditoría y Certificación de Asistencia · Diaconía IFD)</div>
+              <div class="meta-item"><strong>Convalidación Institucional:</strong> Directiva Diaconía FRIF-IFD (Auditoría y Certificación de Asistencia)</div>
               <div class="meta-item"><strong>Fecha y Hora de emisión:</strong> ${fecha_actual.toLocaleDateString('es-BO')} ${fecha_actual.toLocaleTimeString('es-BO', { hour: '2-digit', minute: '2-digit' })}</div>
+            </div>
+          </div>
+
+          <div class="firmas-row">
+            <div class="firma-col">
+              <div class="firma-linea">${datos.supervisor_nombre}</div>
+              <div class="firma-cargo">MENTOR ASIGNADO BUMAND</div>
+            </div>
+            <div class="firma-col">
+              <div class="firma-linea">Directiva Diaconía FRIF-IFD</div>
+              <div class="firma-cargo">CONFORMIDAD INSTITUCIONAL</div>
             </div>
           </div>
 
@@ -3042,8 +3322,8 @@ export class PdfServicio {
 
           <div class="firmas-grid">
             <div class="firma-col">
-              <div class="firma-linea">Lic. Angel Javier Ali Paz</div>
-              <div style="font-size: 7.5px; color: #64748B;">Mentor Tutor Institucional</div>
+              <div class="firma-linea">Coordinación de Mentoría BUMAND</div>
+              <div style="font-size: 7.5px; color: #64748B;">Mentoría y Seguimiento Institucional</div>
             </div>
             <div class="firma-col">
               <div class="firma-linea">Lic. Coordinación Nacional</div>
@@ -3514,8 +3794,8 @@ export class PdfServicio {
 
           <div class="firmas-row">
             <div class="firma-col">
-              <div class="firma-linea">Lic. Angel Javier Ali Paz</div>
-              <div style="font-size: 7.5px; color: #64748B;">Mentor Tutor Institucional</div>
+              <div class="firma-linea">Coordinación de Mentoría BUMAND</div>
+              <div style="font-size: 7.5px; color: #64748B;">Mentoría y Seguimiento Institucional</div>
             </div>
             <div class="firma-col">
               <div class="firma-linea">Lic. Coordinación Nacional</div>
@@ -4003,8 +4283,8 @@ export class PdfServicio {
 
           <div class="firmas-row">
             <div class="firma-col">
-              <div class="firma-linea">Lic. Angel Javier Ali Paz</div>
-              <div style="font-size: 7.5px; color: #64748B;">Mentor Tutor Institucional</div>
+              <div class="firma-linea">Coordinación de Mentoría BUMAND</div>
+              <div style="font-size: 7.5px; color: #64748B;">Mentoría y Seguimiento Institucional</div>
             </div>
             <div class="firma-col">
               <div class="firma-linea">Lic. Coordinación Nacional</div>
