@@ -2,6 +2,7 @@ import { Controller, Get, Optional } from '@nestjs/common';
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { AppServicio } from './app.servicio';
 import { AlmacenamientoServicio } from './modulos/almacenamiento/almacenamiento.servicio';
+import { obtenerEstadoRespaldoR2 } from './modulos/almacenamiento/configuracion-r2-respaldo';
 
 @ApiTags('Sistema')
 @Controller()
@@ -56,12 +57,20 @@ export class AppControlador {
         ? 'r2'
         : 'local');
 
+    const bucket_r2 =
+      modo_almacenamiento === 'r2'
+        ? (process.env.R2_BUCKET_NAME || '').trim() || null
+        : null;
+    const respaldo_r2_aplicado = obtenerEstadoRespaldoR2() === 'aplicado';
+
     return {
       estado: 'ok',
       servicio: 'bumand-backend',
       entorno: process.env.VERCEL === '1' ? 'vercel' : 'local',
       modo_puppeteer,
       modo_almacenamiento,
+      bucket_r2,
+      respaldo_r2_aplicado,
       marca_tiempo: new Date().toISOString(),
     };
   }

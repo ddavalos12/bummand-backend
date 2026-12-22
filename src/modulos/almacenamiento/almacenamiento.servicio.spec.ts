@@ -244,29 +244,64 @@ describe('AlmacenamientoServicio', () => {
     ).rejects.toThrow(NotFoundException);
   });
 
-  it('debe priorizar process.env sin consultar la base de datos cuando ya existen variables R2', async () => {
+  it('debe sobrescribir variables R2_* viejas/erróneas de process.env con el respaldo de BD y reiniciar cliente_s3 una sola vez', async () => {
+    process.env.VERCEL = '1';
     process.env.STORAGE_MODE = 'r2';
-    process.env.R2_ENDPOINT = 'https://env-cuenta.r2.cloudflarestorage.com';
-    process.env.R2_ACCESS_KEY_ID = 'env_access_key';
-    process.env.R2_SECRET_ACCESS_KEY = 'env_secret_key';
-    process.env.R2_BUCKET_NAME = 'buman-env';
-    process.env.R2_PUBLIC_URL = 'https://pub-env.r2.dev';
+    process.env.R2_ACCOUNT_ID = 'cuenta_vieja';
+    process.env.R2_ENDPOINT = 'https://cuenta-vieja.r2.cloudflarestorage.com';
+    process.env.R2_ACCESS_KEY_ID = 'vieja_access_key';
+    process.env.R2_SECRET_ACCESS_KEY = 'vieja_secret_key';
+    process.env.R2_BUCKET_NAME = 'bucket-viejo';
+    process.env.R2_PUBLIC_URL = 'https://pub-viejo.r2.dev';
 
-    const query_mock = jest.fn();
+    const query_mock = jest.fn().mockResolvedValue([
+      {
+        valor_json: {
+          storage_mode: 'r2',
+          r2_account_id: 'cuenta_nueva',
+          r2_endpoint: 'https://cuenta-nueva.r2.cloudflarestorage.com',
+          r2_bucket_name: 'buman',
+          r2_access_key_id: 'nueva_access_key',
+          r2_secret_access_key: 'nueva_secret_key',
+          r2_public_url: 'https://pub-nuevo.r2.dev',
+        },
+      },
+    ]);
     const data_source_mock = {
       isInitialized: true,
       query: query_mock,
     } as unknown as DataSource;
 
     const servicio = new AlmacenamientoServicio(data_source_mock);
-    jest.spyOn(servicio as any, 'obtenerClienteR2').mockReturnValue({
-      send: jest.fn().mockResolvedValue({}),
-    });
+    const cliente_s3_viejo = { send: jest.fn() };
+    (servicio as any).cliente_s3 = cliente_s3_viejo;
 
     await servicio.onModuleInit();
+
+    expect(query_mock).toHaveBeenCalledTimes(1);
+    expect(query_mock).toHaveBeenCalledWith(
+      'SELECT valor_json FROM configuraciones_institucionales WHERE clave = $1 LIMIT 1',
+      [CLAVE_CONFIGURACION_R2_RESPALDO],
+    );
+    expect(process.env.STORAGE_MODE).toBe('r2');
+    expect(process.env.R2_ACCOUNT_ID).toBe('cuenta_nueva');
+    expect(process.env.R2_ENDPOINT).toBe(
+      'https://cuenta-nueva.r2.cloudflarestorage.com',
+    );
+    expect(process.env.R2_BUCKET_NAME).toBe('buman');
+    expect(process.env.R2_ACCESS_KEY_ID).toBe('nueva_access_key');
+    expect(process.env.R2_SECRET_ACCESS_KEY).toBe('nueva_secret_key');
+    expect(process.env.R2_PUBLIC_URL).toBe('https://pub-nuevo.r2.dev');
+    expect((servicio as any).cliente_s3).toBeNull();
+
+    const cliente_s3_nuevo = {
+      send: jest.fn().mockResolvedValue({}),
+    };
+    (servicio as any).cliente_s3 = cliente_s3_nuevo;
+
     const guardado = await servicio.guardarArchivo(
       {
-        originalname: 'prioridad.pdf',
+        originalname: 'override.pdf',
         mimetype: 'application/pdf',
         buffer: Buffer.from([1, 2, 3]),
       },
@@ -274,9 +309,17 @@ describe('AlmacenamientoServicio', () => {
       'doc',
     );
 
-    expect(query_mock).not.toHaveBeenCalled();
+    expect(query_mock).toHaveBeenCalledTimes(1);
+    expect((servicio as any).cliente_s3).toBe(cliente_s3_nuevo);
     expect(guardado.modo).toBe('r2');
-    expect(guardado.url).toContain('https://pub-env.r2.dev/justificaciones/');
+    expect(guardado.url).toContain('https://pub-nuevo.r2.dev/justificaciones/');
+    expect(cliente_s3_nuevo.send).toHaveBeenCalledWith(
+      expect.objectContaining({
+        input: expect.objectContaining({
+          Bucket: 'buman',
+        }),
+      }),
+    );
   });
 
   it('debe cargar el respaldo R2 desde base de datos una sola vez cuando faltan variables de entorno R2', async () => {

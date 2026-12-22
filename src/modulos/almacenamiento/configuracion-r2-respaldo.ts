@@ -22,14 +22,6 @@ function leerTexto(valor: unknown): string {
   return typeof valor === 'string' ? valor.trim() : '';
 }
 
-function tieneVariablesEntornoR2Completas(): boolean {
-  return Boolean(
-    (process.env.R2_ACCESS_KEY_ID || '').trim() &&
-      (process.env.R2_SECRET_ACCESS_KEY || '').trim() &&
-      (process.env.R2_BUCKET_NAME || '').trim(),
-  );
-}
-
 function esModoLocalExplicito(): boolean {
   const modo = (process.env.STORAGE_MODE || '').trim().toLowerCase();
   return modo === 'local' || modo === 'desktop';
@@ -84,41 +76,40 @@ function aplicarConfiguracionR2EnEntorno(
   }
 
   process.env.STORAGE_MODE = storage_mode;
-
-  if (r2_account_id && !(process.env.R2_ACCOUNT_ID || '').trim()) {
+  if (r2_account_id) {
     process.env.R2_ACCOUNT_ID = r2_account_id;
+  } else {
+    delete process.env.R2_ACCOUNT_ID;
   }
-  if (!(process.env.R2_ENDPOINT || '').trim()) {
-    process.env.R2_ENDPOINT = r2_endpoint;
-  }
-  if (!(process.env.R2_BUCKET_NAME || '').trim()) {
-    process.env.R2_BUCKET_NAME = r2_bucket_name;
-  }
-  if (!(process.env.R2_ACCESS_KEY_ID || '').trim()) {
-    process.env.R2_ACCESS_KEY_ID = r2_access_key_id;
-  }
-  if (!(process.env.R2_SECRET_ACCESS_KEY || '').trim()) {
-    process.env.R2_SECRET_ACCESS_KEY = r2_secret_access_key;
-  }
-  if (r2_public_url && !(process.env.R2_PUBLIC_URL || '').trim()) {
+  process.env.R2_ENDPOINT = r2_endpoint;
+  process.env.R2_BUCKET_NAME = r2_bucket_name;
+  process.env.R2_ACCESS_KEY_ID = r2_access_key_id;
+  process.env.R2_SECRET_ACCESS_KEY = r2_secret_access_key;
+  if (r2_public_url) {
     process.env.R2_PUBLIC_URL = r2_public_url;
+  } else {
+    delete process.env.R2_PUBLIC_URL;
   }
 
   return true;
 }
 
 /**
- * Respaldo temporal de configuración R2 desde PostgreSQL mientras no se definan
- * las variables R2_* en Vercel. Retirable eliminando este archivo y su llamada en AlmacenamientoServicio.
+ * Respaldo temporal de configuración R2 desde PostgreSQL que sobrescribe
+ * variables R2_* desactualizadas en Vercel (respetando STORAGE_MODE=local).
+ * Retirable eliminando este archivo y su llamada en AlmacenamientoServicio.
  */
 export async function cargarRespaldoR2DesdeBd(
   data_source?: DataSource | null,
 ): Promise<boolean> {
-  if (tieneVariablesEntornoR2Completas() || esModoLocalExplicito()) {
+  if (esModoLocalExplicito()) {
     return false;
   }
 
-  if (estado_respaldo_r2 === 'no_disponible') {
+  if (
+    estado_respaldo_r2 === 'aplicado' ||
+    estado_respaldo_r2 === 'no_disponible'
+  ) {
     return false;
   }
 
@@ -169,6 +160,13 @@ export async function cargarRespaldoR2DesdeBd(
   })();
 
   return promesa_carga_respaldo_r2;
+}
+
+export function obtenerEstadoRespaldoR2():
+  | 'pendiente'
+  | 'aplicado'
+  | 'no_disponible' {
+  return estado_respaldo_r2;
 }
 
 export function reiniciarCacheRespaldoR2(): void {
