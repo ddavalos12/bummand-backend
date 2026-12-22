@@ -2,7 +2,12 @@ import { BadRequestException, NotFoundException } from '@nestjs/common';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import type { DataSource } from 'typeorm';
 import { AlmacenamientoServicio } from './almacenamiento.servicio';
+import {
+  CLAVE_CONFIGURACION_R2_RESPALDO,
+  reiniciarCacheRespaldoR2,
+} from './configuracion-r2-respaldo';
 
 describe('AlmacenamientoServicio', () => {
   const env_original = { ...process.env };
@@ -10,8 +15,10 @@ describe('AlmacenamientoServicio', () => {
 
   beforeEach(() => {
     process.env = { ...env_original };
+    reiniciarCacheRespaldoR2();
     delete process.env.STORAGE_MODE;
     delete process.env.VERCEL;
+    delete process.env.R2_ACCOUNT_ID;
     delete process.env.R2_ENDPOINT;
     delete process.env.R2_ACCESS_KEY_ID;
     delete process.env.R2_SECRET_ACCESS_KEY;
@@ -25,6 +32,7 @@ describe('AlmacenamientoServicio', () => {
 
   afterEach(() => {
     process.env = env_original;
+    reiniciarCacheRespaldoR2();
     global.fetch = fetch_original;
     jest.restoreAllMocks();
   });
@@ -234,5 +242,205 @@ describe('AlmacenamientoServicio', () => {
     await expect(
       servicio.obtenerArchivo('justificaciones', 'inexistente-12345.jpg'),
     ).rejects.toThrow(NotFoundException);
+  });
+
+  it('debe priorizar process.env sin consultar la base de datos cuando ya existen variables R2', async () => {
+    process.env.STORAGE_MODE = 'r2';
+    process.env.R2_ENDPOINT = 'https://env-cuenta.r2.cloudflarestorage.com';
+    process.env.R2_ACCESS_KEY_ID = 'env_access_key';
+    process.env.R2_SECRET_ACCESS_KEY = 'env_secret_key';
+    process.env.R2_BUCKET_NAME = 'buman-env';
+    process.env.R2_PUBLIC_URL = 'https://pub-env.r2.dev';
+
+    const query_mock = jest.fn();
+    const data_source_mock = {
+      isInitialized: true,
+      query: query_mock,
+    } as unknown as DataSource;
+
+    const servicio = new AlmacenamientoServicio(data_source_mock);
+    jest.spyOn(servicio as any, 'obtenerClienteR2').mockReturnValue({
+      send: jest.fn().mockResolvedValue({}),
+    });
+
+    await servicio.onModuleInit();
+    const guardado = await servicio.guardarArchivo(
+      {
+        originalname: 'prioridad.pdf',
+        mimetype: 'application/pdf',
+        buffer: Buffer.from([1, 2, 3]),
+      },
+      'justificaciones',
+      'doc',
+    );
+
+    expect(query_mock).not.toHaveBeenCalled();
+    expect(guardado.modo).toBe('r2');
+    expect(guardado.url).toContain('https://pub-env.r2.dev/justificaciones/');
+  });
+
+  it('debe cargar el respaldo R2 desde base de datos una sola vez cuando faltan variables de entorno R2', async () => {
+    process.env.VERCEL = '1';
+
+    const query_mock = jest.fn().mockResolvedValue([
+      {
+        valor_json: {
+          storage_mode: 'r2',
+          r2_account_id: 'cuenta_simulada',
+          r2_endpoint: 'https://cuenta-bd.r2.cloudflarestorage.com',
+          r2_bucket_name: 'buman',
+          r2_access_key_id: 'bd_access_key_mock',
+          r2_secret_access_key: 'bd_secret_key_mock',
+          r2_public_url: 'https://pub-bd.r2.dev',
+        },
+      },
+    ]);
+    const data_source_mock = {
+      isInitialized: true,
+      query: query_mock,
+    } as unknown as DataSource;
+
+    const servicio = new AlmacenamientoServicio(data_source_mock);
+    jest.spyOn(servicio as any, 'obtenerClienteR2').mockReturnValue({
+      send: jest.fn().mockResolvedValue({}),
+    });
+
+    const guardado = await servicio.guardarArchivo(
+      {
+        originalname: 'respaldo-bd.jpg',
+        mimetype: 'image/jpeg',
+        buffer: Buffer.from([5, 6, 7]),
+      },
+      'justificaciones',
+      'comprobante',
+    );
+
+    const existe = await servicio.existeArchivoPorUrl(guardado.url);
+
+    expect(query_mock).toHaveBeenCalledTimes(1);
+    expect(query_mock).toHaveBeenCalledWith(
+      'SELECT valor_json FROM configuraciones_institucionales WHERE clave = $1 LIMIT 1',
+      [CLAVE_CONFIGURACION_R2_RESPALDO],
+    );
+    expect(guardado.modo).toBe('r2');
+    expect(guardado.url).toBe(
+      `https://pub-bd.r2.dev/justificaciones/${guardado.nombre_archivo}`,
+    );
+    expect(existe).toBe(true);
+    expect(servicio.obtenerModoActual()).toBe('r2');
+  });
+
+  it('no debe consultar el respaldo R2 en base de datos cuando STORAGE_MODE=local está explícito', async () => {
+    process.env.STORAGE_MODE = 'local';
+
+    const query_mock = jest.fn();
+    const data_source_mock = {
+      isInitialized: true,
+      query: query_mock,
+    } as unknown as DataSource;
+
+    const servicio = new AlmacenamientoServicio(data_source_mock);
+    await servicio.onModuleInit();
+
+    expect(query_mock).not.toHaveBeenCalled();
+    expect(servicio.obtenerModoActual()).toBe('local');
+  });
+
+  it('debe aplicar fallback de lectura a Supabase Storage para archivos históricos que no existan en R2', async () => {
+    process.env.STORAGE_MODE = 'r2';
+    process.env.R2_ENDPOINT = 'https://cuenta.r2.cloudflarestorage.com';
+    process.env.R2_ACCESS_KEY_ID = 'clave_r2';
+    process.env.R2_SECRET_ACCESS_KEY = 'secreto_r2';
+    process.env.R2_BUCKET_NAME = 'buman';
+    process.env.R2_PUBLIC_URL = 'https://pub-r2.r2.dev';
+    process.env.SUPABASE_URL = 'https://proyecto.supabase.co';
+    process.env.SUPABASE_SECRET_KEY = 'clave_secreta_test';
+
+    const error_no_encontrado = Object.assign(new Error('NoSuchKey'), {
+      name: 'NoSuchKey',
+      $metadata: { httpStatusCode: 404 },
+    });
+
+    const mock_fetch = jest
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers({ 'content-type': 'application/pdf' }),
+        arrayBuffer: async () => Uint8Array.from([21, 22, 23]).buffer,
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+      });
+    global.fetch = mock_fetch as unknown as typeof fetch;
+
+    const servicio = new AlmacenamientoServicio();
+    jest.spyOn(servicio as any, 'obtenerClienteR2').mockReturnValue({
+      send: jest.fn().mockRejectedValue(error_no_encontrado),
+    });
+
+    const recuperado = await servicio.obtenerArchivo(
+      'justificaciones',
+      'historico-dic18.pdf',
+    );
+    expect(recuperado.buffer).toEqual(Buffer.from([21, 22, 23]));
+    expect(recuperado.tipo_contenido).toBe('application/pdf');
+
+    const existe = await servicio.existeArchivoPorUrl(
+      '/uploads/justificaciones/historico-dic18.pdf',
+    );
+    expect(existe).toBe(true);
+    expect(mock_fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('debe compartir una sola promesa en llamadas concurrentes y no bloquear onModuleInit si falla la BD', async () => {
+    process.env.VERCEL = '1';
+
+    const query_fallida = jest
+      .fn()
+      .mockRejectedValueOnce(new Error('timeout temporal'));
+    const data_source_fallido = {
+      isInitialized: true,
+      query: query_fallida,
+    } as unknown as DataSource;
+
+    const servicio_fallo = new AlmacenamientoServicio(data_source_fallido);
+    await expect(servicio_fallo.onModuleInit()).resolves.toBeUndefined();
+    expect(query_fallida).toHaveBeenCalledTimes(1);
+
+    let resolver_consulta!: (valor: unknown) => void;
+    const query_concurrente = jest.fn(
+      () =>
+        new Promise((resolve) => {
+          resolver_consulta = resolve;
+        }),
+    );
+    const data_source_concurrente = {
+      isInitialized: true,
+      query: query_concurrente,
+    } as unknown as DataSource;
+
+    const servicio = new AlmacenamientoServicio(data_source_concurrente);
+    const p1 = servicio.onModuleInit();
+    const p2 = servicio.onModuleInit();
+
+    resolver_consulta([
+      {
+        valor_json: {
+          storage_mode: 'r2',
+          r2_account_id: 'cuenta_conc',
+          r2_endpoint: 'https://conc.r2.cloudflarestorage.com',
+          r2_bucket_name: 'buman',
+          r2_access_key_id: 'conc_ak',
+          r2_secret_access_key: 'conc_sk',
+          r2_public_url: 'https://pub-conc.r2.dev',
+        },
+      },
+    ]);
+
+    await Promise.all([p1, p2]);
+    expect(query_concurrente).toHaveBeenCalledTimes(1);
+    expect(servicio.obtenerModoActual()).toBe('r2');
   });
 });

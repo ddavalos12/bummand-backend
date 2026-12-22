@@ -3,6 +3,8 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  OnModuleInit,
+  Optional,
 } from '@nestjs/common';
 import {
   GetObjectCommand,
@@ -12,6 +14,8 @@ import {
 } from '@aws-sdk/client-s3';
 import * as fs from 'fs';
 import * as path from 'path';
+import { DataSource } from 'typeorm';
+import { cargarRespaldoR2DesdeBd } from './configuracion-r2-respaldo';
 
 export type ModoAlmacenamiento = 'r2' | 'supabase' | 'local';
 
@@ -55,10 +59,30 @@ const MAPA_TIPOS_MIME: Readonly<Record<string, string>> = {
 };
 
 @Injectable()
-export class AlmacenamientoServicio {
+export class AlmacenamientoServicio implements OnModuleInit {
   private readonly registrador = new Logger(AlmacenamientoServicio.name);
   private cliente_s3: S3Client | null = null;
   private readonly buckets_supabase_asegurados = new Set<string>();
+
+  constructor(
+    @Optional()
+    private readonly data_source?: DataSource,
+  ) {}
+
+  async onModuleInit(): Promise<void> {
+    await this.asegurarRespaldoR2Cargado();
+  }
+
+  private async asegurarRespaldoR2Cargado(): Promise<void> {
+    try {
+      const aplicado = await cargarRespaldoR2DesdeBd(this.data_source);
+      if (aplicado) {
+        this.cliente_s3 = null;
+      }
+    } catch {
+      // No bloquear inicialización ni operaciones si el respaldo temporal no está disponible
+    }
+  }
 
   obtenerModoActual(): ModoAlmacenamiento {
     const modo_configurado = (process.env.STORAGE_MODE || '')
@@ -113,6 +137,8 @@ export class AlmacenamientoServicio {
     if (!archivo) {
       throw new BadRequestException('No se proporcionó un archivo válido');
     }
+
+    await this.asegurarRespaldoR2Cargado();
 
     const carpeta_limpia = this.sanitizarSegmento(carpeta);
     const prefijo_limpio =
@@ -225,6 +251,8 @@ export class AlmacenamientoServicio {
     carpeta: string,
     nombre: string,
   ): Promise<ResultadoObtenerArchivo> {
+    await this.asegurarRespaldoR2Cargado();
+
     const carpeta_limpia = this.sanitizarSegmento(carpeta);
     const nombre_limpio = this.sanitizarSegmento(nombre);
     const clave = `${carpeta_limpia}/${nombre_limpio}`;
@@ -306,6 +334,8 @@ export class AlmacenamientoServicio {
     if (!url_limpia) {
       return false;
     }
+
+    await this.asegurarRespaldoR2Cargado();
 
     let carpeta = '';
     let nombre = '';
