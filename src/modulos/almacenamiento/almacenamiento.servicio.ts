@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import {
   GetObjectCommand,
+  HeadObjectCommand,
   PutObjectCommand,
   S3Client,
 } from '@aws-sdk/client-s3';
@@ -298,6 +299,130 @@ export class AlmacenamientoServicio {
     throw new NotFoundException(
       `El archivo solicitado (${carpeta_limpia}/${nombre_limpio}) no existe`,
     );
+  }
+
+  async existeArchivoPorUrl(url?: string | null): Promise<boolean> {
+    const url_limpia = (url || '').trim();
+    if (!url_limpia) {
+      return false;
+    }
+
+    let carpeta = '';
+    let nombre = '';
+
+    if (url_limpia.startsWith('http://') || url_limpia.startsWith('https://')) {
+      const url_publica_r2 = (process.env.R2_PUBLIC_URL || '')
+        .trim()
+        .replace(/\/+$/, '');
+
+      if (url_publica_r2 && url_limpia.startsWith(`${url_publica_r2}/`)) {
+        const ruta_relativa = url_limpia.slice(url_publica_r2.length + 1).split(/[?#]/)[0];
+        const segmentos = ruta_relativa.split('/').filter(Boolean);
+        if (segmentos.length >= 2) {
+          carpeta = segmentos[0];
+          nombre = segmentos.slice(1).join('/');
+        } else {
+          return true;
+        }
+      } else {
+        const indice_uploads = url_limpia.indexOf('/uploads/');
+        if (indice_uploads === -1) {
+          return true;
+        }
+        const ruta_relativa = url_limpia.slice(indice_uploads + '/uploads/'.length).split(/[?#]/)[0];
+        const segmentos = ruta_relativa.split('/').filter(Boolean);
+        if (segmentos.length < 2) {
+          return true;
+        }
+        carpeta = segmentos[0];
+        nombre = segmentos[1];
+      }
+    } else if (url_limpia.startsWith('/uploads/')) {
+      const ruta_relativa = url_limpia.slice('/uploads/'.length).split(/[?#]/)[0];
+      const segmentos = ruta_relativa.split('/').filter(Boolean);
+      if (segmentos.length < 2) {
+        return false;
+      }
+      carpeta = segmentos[0];
+      nombre = segmentos[1];
+    } else {
+      return true;
+    }
+
+    let carpeta_limpia: string;
+    let nombre_limpio: string;
+    try {
+      carpeta_limpia = this.sanitizarSegmento(carpeta);
+      nombre_limpio = this.sanitizarSegmento(nombre);
+    } catch {
+      return false;
+    }
+
+    const clave = `${carpeta_limpia}/${nombre_limpio}`;
+
+    if (this.tieneCredencialesR2()) {
+      try {
+        const cliente = this.obtenerClienteR2();
+        const nombre_bucket = (process.env.R2_BUCKET_NAME || '').trim();
+        await cliente.send(
+          new HeadObjectCommand({
+            Bucket: nombre_bucket,
+            Key: clave,
+          }),
+        );
+        return true;
+      } catch (error: any) {
+        const status_http = error?.$metadata?.httpStatusCode;
+        const nombre_error = String(error?.name || '');
+        if (
+          status_http !== 404 &&
+          nombre_error !== 'NotFound' &&
+          nombre_error !== 'NoSuchKey'
+        ) {
+          this.registrador.debug(
+            `No se pudo verificar existencia en R2 para ${clave}: ${error instanceof Error ? error.message : 'error'}`,
+          );
+        }
+      }
+    }
+
+    if (this.tieneCredencialesSupabase()) {
+      const { url: url_supa, clave_api, bucket } = this.obtenerConfiguracionSupabase();
+      try {
+        const respuesta = await fetch(
+          `${url_supa}/storage/v1/object/${encodeURIComponent(bucket)}/${clave}`,
+          {
+            method: 'HEAD',
+            headers: {
+              apikey: clave_api,
+              Authorization: `Bearer ${clave_api}`,
+            },
+          },
+        );
+        if (respuesta.ok) {
+          return true;
+        }
+      } catch {
+        // continuar verificación local
+      }
+    }
+
+    const directorios_candidatos = [
+      this.obtenerDirectorioBaseLocal(),
+      path.join(process.cwd(), 'uploads'),
+    ];
+    for (const directorio_base of directorios_candidatos) {
+      const ruta_archivo = path.resolve(
+        directorio_base,
+        carpeta_limpia,
+        nombre_limpio,
+      );
+      if (fs.existsSync(ruta_archivo) && fs.statSync(ruta_archivo).isFile()) {
+        return true;
+      }
+    }
+
+    return false;
   }
 
   private tieneCredencialesSupabase(): boolean {

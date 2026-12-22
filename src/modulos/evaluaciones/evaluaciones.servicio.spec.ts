@@ -1242,4 +1242,146 @@ describe('EvaluacionesServicio', () => {
       ).rejects.toThrow(ConflictException);
     });
   });
+
+  describe('Correcciones de contrato consolidado, periodo vigente y archivos faltantes', () => {
+    it('calcularCalificacionTotal devuelve periodo_id resuelto, detalles y desglose_modulos coherentes', async () => {
+      becario_repo.findOne.mockResolvedValue({ id: 2, usuario_id: 2 });
+      periodo_repo.find.mockResolvedValue([
+        { id: 2, nombre: 'Semestre II - 2026', estado: EstadoPeriodo.ABIERTO },
+      ]);
+      periodo_repo.findOne.mockImplementation(async ({ where }: any) => {
+        if (where?.id === 2) {
+          return { id: 2, nombre: 'Semestre II - 2026', estado: EstadoPeriodo.ABIERTO };
+        }
+        return null;
+      });
+      evaluacion_repo.find.mockResolvedValue([
+        {
+          id: 50,
+          becario_id: 2,
+          periodo_id: 2,
+          modulo_id: 2,
+          puntaje: 85,
+          estado: EstadoEvaluacion.EN_REVISION_ADMINISTRACION,
+          archivo_record_academico: 'https://pub-r2.dev/academicos/record.pdf',
+          archivo_historial_academico: null,
+          datos_formulario: {
+            documentos: {
+              record_academico: {
+                url: 'https://pub-r2.dev/academicos/record.pdf',
+                nombre: 'Record_Sem2.pdf',
+                tamano: '120.5 KB',
+              },
+            },
+          },
+          modulo: { id: 2, orden: 2, nombre: 'Autoevaluación Académica' },
+        },
+      ]);
+
+      const resultado = await servicio.calcularCalificacionTotal(2, 0);
+
+      expect(resultado.periodo_id).toBe(2);
+      expect(resultado.periodo_nombre).toBe('Semestre II - 2026');
+      expect(resultado.desglose_modulos).toEqual(resultado.detalles);
+      expect(resultado.total_porcentual).toBe(resultado.calificacion_total_100);
+      expect(resultado.total_vigesimal).toBe(resultado.calificacion_vigesimal);
+
+      const mod2 = resultado.desglose_modulos?.find((m) => m.modulo_id === 2);
+      expect(mod2?.estado).toBe(EstadoEvaluacion.EN_REVISION_ADMINISTRACION);
+      expect(mod2?.archivo_record_academico).toBe('https://pub-r2.dev/academicos/record.pdf');
+    });
+
+    it('subirDocumentoAcademico normaliza periodo_id=1 cerrado o <=0 hacia el periodo ABIERTO vigente', async () => {
+      const becario_usuario = { id: 2, rol: Rol.BECARIO } as any;
+      becario_repo.findOne.mockResolvedValue({ id: 2, usuario_id: 2 });
+      periodo_repo.findOne.mockImplementation(async ({ where }: any) => {
+        if (where?.id === 1) {
+          return { id: 1, nombre: 'Semestre I - 2026', estado: EstadoPeriodo.CERRADO };
+        }
+        return null;
+      });
+      periodo_repo.find.mockResolvedValue([
+        { id: 2, nombre: 'Semestre II - 2026', estado: EstadoPeriodo.ABIERTO },
+      ]);
+      evaluacion_repo.findOne.mockResolvedValue(null);
+      evaluacion_repo.save.mockImplementation((e: any) => Promise.resolve({ ...e, id: 99 }));
+
+      const guardada = await servicio.subirDocumentoAcademico(
+        { periodo_id: 1, tipo_documento: 'record_academico' },
+        {
+          originalname: 'Record_2026.pdf',
+          filename: 'academico-1.pdf',
+          url: 'https://pub-r2.dev/academicos/academico-1.pdf',
+          size: 4096,
+        },
+        becario_usuario,
+      );
+
+      expect(guardada.periodo_id).toBe(2);
+      expect(guardada.archivo_record_academico).toBe('https://pub-r2.dev/academicos/academico-1.pdf');
+    });
+
+    it('permite reemplazar un documento académico si el archivo previo en BD ya no existe en Storage', async () => {
+      const almacenamiento_mock = {
+        existeArchivoPorUrl: jest.fn().mockImplementation(async (url: string) => {
+          return !url.includes('perdido.jpg');
+        }),
+      };
+
+      const servicio_con_storage = new EvaluacionesServicio(
+        evaluacion_repo,
+        modulo_repo,
+        periodo_repo,
+        evaluador_repo,
+        evaluacion_pastor_repo,
+        pregunta_bienestar_repo,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        becario_repo,
+        documento_semestral_repo,
+        undefined,
+        entrega_tarea_repo,
+        configuracion_repo,
+        undefined,
+        undefined,
+        undefined,
+        almacenamiento_mock as any,
+      );
+
+      const becario_usuario = { id: 2, rol: Rol.BECARIO } as any;
+      becario_repo.findOne.mockResolvedValue({ id: 2, usuario_id: 2 });
+      periodo_repo.find.mockResolvedValue([
+        { id: 2, nombre: 'Semestre II - 2026', estado: EstadoPeriodo.ABIERTO },
+      ]);
+      evaluacion_repo.findOne.mockResolvedValue({
+        id: 5,
+        becario_id: 2,
+        periodo_id: 2,
+        modulo_id: 2,
+        estado: EstadoEvaluacion.EN_REVISION_ADMINISTRACION,
+        archivo_record_academico: '/uploads/academicos/perdido.jpg',
+        archivo_historial_academico: '/uploads/academicos/existente.pdf',
+        datos_formulario: {},
+      });
+      evaluacion_repo.save.mockImplementation((e: any) => Promise.resolve(e));
+
+      const reemplazada = await servicio_con_storage.subirDocumentoAcademico(
+        { periodo_id: 2, tipo_documento: 'record_academico' },
+        {
+          originalname: 'Record_Nuevo.pdf',
+          filename: 'record-nuevo.pdf',
+          url: 'https://pub-r2.dev/academicos/record-nuevo.pdf',
+          size: 2048,
+        },
+        becario_usuario,
+      );
+
+      expect(reemplazada.archivo_record_academico).toBe('https://pub-r2.dev/academicos/record-nuevo.pdf');
+      expect(almacenamiento_mock.existeArchivoPorUrl).toHaveBeenCalledWith(
+        '/uploads/academicos/perdido.jpg',
+      );
+    });
+  });
 });

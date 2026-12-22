@@ -224,6 +224,9 @@ export class EvaluacionesControlador {
         usuario,
       );
     }
+    if (typeof this.evaluaciones_servicio.validarSubidaDocumentoAcademico === 'function') {
+      await this.evaluaciones_servicio.validarSubidaDocumentoAcademico(dto, usuario);
+    }
     const resultado = await this.almacenamiento_servicio.guardarArchivo(
       archivo,
       'academicos',
@@ -715,6 +718,10 @@ export class EvaluacionesControlador {
         archivo,
         usuario,
       );
+    }
+
+    if (typeof this.evaluaciones_servicio.validarSubidaDocumentoFirmadoF03 === 'function') {
+      await this.evaluaciones_servicio.validarSubidaDocumentoFirmadoF03(dto, usuario);
     }
 
     const resultado = await this.almacenamiento_servicio.guardarArchivo(

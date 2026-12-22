@@ -1,7 +1,9 @@
 import { Test, TestingModule } from '@nestjs/testing';
+import { ConflictException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { EvaluacionesControlador } from './evaluaciones.controlador';
 import { EvaluacionesServicio } from './evaluaciones.servicio';
+import { AlmacenamientoServicio } from '../almacenamiento/almacenamiento.servicio';
 import { ES_PUBLICO_KEY } from '../autenticacion/publico.decorador';
 import { RolesGuardia } from '../autenticacion/roles.guardia';
 
@@ -162,5 +164,87 @@ describe('EvaluacionesControlador', () => {
       switchToHttp: () => ({ getRequest: () => ({}) }),
     } as any;
     expect(roles_guardia.canActivate(ctx_simulado)).toBe(true);
+  });
+
+  it('valida 409 ANTES de guardar en Storage en subirDocumentoAcademico (0 archivos huérfanos)', async () => {
+    const guardar_archivo_mock = jest.fn().mockResolvedValue({
+      url: 'https://pub-r2.dev/academicos/no-debe-crearse.pdf',
+      clave: 'academicos/no-debe-crearse.pdf',
+      nombre_archivo: 'no-debe-crearse.pdf',
+      modo: 'r2',
+    });
+    const servicio_con_validacion = {
+      ...servicio_mock,
+      validarSubidaDocumentoAcademico: jest
+        .fn()
+        .mockRejectedValue(new ConflictException('El formulario ya fue enviado en este periodo')),
+    };
+
+    const controlador_local = new EvaluacionesControlador(
+      servicio_con_validacion as any,
+      { guardarArchivo: guardar_archivo_mock } as unknown as AlmacenamientoServicio,
+    );
+
+    const usuario = { id: 2, rol: 'becario' } as any;
+    const dto = { periodo_id: 2, tipo_documento: 'record_academico' } as any;
+    const archivo = {
+      originalname: 'record.pdf',
+      buffer: Buffer.from('%PDF-1.4'),
+      size: 100,
+    };
+
+    await expect(
+      controlador_local.subirDocumentoAcademico(dto, archivo, usuario),
+    ).rejects.toThrow(ConflictException);
+
+    expect(servicio_con_validacion.validarSubidaDocumentoAcademico).toHaveBeenCalledWith(
+      dto,
+      usuario,
+    );
+    expect(guardar_archivo_mock).not.toHaveBeenCalled();
+  });
+
+  it('valida 409 ANTES de guardar en Storage en subirDocumentoFirmadoF03 (0 archivos huérfanos)', async () => {
+    const guardar_archivo_mock = jest.fn().mockResolvedValue({
+      url: 'https://pub-r2.dev/f03/no-debe-crearse.pdf',
+      clave: 'f03/no-debe-crearse.pdf',
+      nombre_archivo: 'no-debe-crearse.pdf',
+      modo: 'r2',
+    });
+    const servicio_con_validacion = {
+      ...servicio_mock,
+      validarSubidaDocumentoFirmadoF03: jest
+        .fn()
+        .mockRejectedValue(
+          new ConflictException(
+            'La evaluación F-03 ya fue convalidada por Administración y no puede modificarse.',
+          ),
+        ),
+      subirDocumentoFirmadoF03: jest.fn(),
+    };
+
+    const controlador_local = new EvaluacionesControlador(
+      servicio_con_validacion as any,
+      { guardarArchivo: guardar_archivo_mock } as unknown as AlmacenamientoServicio,
+    );
+
+    const usuario = { id: 2, rol: 'becario' } as any;
+    const dto = { periodo_id: 2 } as any;
+    const archivo = {
+      originalname: 'f03_firmado.pdf',
+      mimetype: 'application/pdf',
+      buffer: Buffer.from('%PDF-1.4'),
+      size: 120,
+    };
+
+    await expect(
+      controlador_local.subirDocumentoFirmadoF03(dto, archivo, usuario),
+    ).rejects.toThrow(ConflictException);
+
+    expect(servicio_con_validacion.validarSubidaDocumentoFirmadoF03).toHaveBeenCalledWith(
+      dto,
+      usuario,
+    );
+    expect(guardar_archivo_mock).not.toHaveBeenCalled();
   });
 });

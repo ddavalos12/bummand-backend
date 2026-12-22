@@ -72,6 +72,7 @@ import { Becario } from '../becarios/entidades/becario.entidad';
 import { Usuario, Rol } from '../usuarios/entidades/usuario.entidad';
 import { NotificacionesServicio } from '../notificaciones/notificaciones.servicio';
 import { TiempoRealGateway } from '../tiempo-real/tiempo-real.gateway';
+import { AlmacenamientoServicio } from '../almacenamiento/almacenamiento.servicio';
 import { compararContrasena } from '../../utilidades/hash.utilidad';
 import {
   esRolMentor,
@@ -139,18 +140,26 @@ export interface DetalleModuloCalculo {
   puntaje: number;
   contribucion_ponderada: number;
   estado: EstadoEvaluacion;
+  observaciones?: string | null;
+  archivo_record_academico?: string | null;
+  archivo_historial_academico?: string | null;
+  documentos?: Record<string, unknown> | null;
 }
 
 export interface ResultadoCalificacionTotal {
   becario_id: number;
   periodo_id: number;
+  periodo_nombre?: string;
   calificacion_total_100: number;
   calificacion_vigesimal: number;
+  total_porcentual?: number;
+  total_vigesimal?: number;
   rendimiento: 'Sobresaliente' | 'Muy Bueno' | 'Bueno' | 'En Observación' | 'Insuficiente';
   modulos_evaluados: number;
   total_modulos: number;
   es_completa: boolean;
   detalles: DetalleModuloCalculo[];
+  desglose_modulos?: DetalleModuloCalculo[];
   cita_biblica?: unknown;
 }
 
@@ -216,6 +225,8 @@ export class EvaluacionesServicio {
     private readonly tiempo_real_gateway?: TiempoRealGateway,
     @Optional()
     private readonly config_servicio?: ConfigService,
+    @Optional()
+    private readonly almacenamiento_servicio?: AlmacenamientoServicio,
   ) {}
 
   private esEvaluacionYaEnviada(estado?: EstadoEvaluacion | string | null): boolean {
@@ -256,11 +267,18 @@ export class EvaluacionesServicio {
     return null;
   }
 
-  private async resolverPeriodoIdReal(periodo_id?: number): Promise<number> {
+  private async resolverPeriodoIdReal(
+    periodo_id?: number,
+    priorizar_abierto = false,
+  ): Promise<number> {
     if (this.periodo_repo?.findOne) {
       if (periodo_id && periodo_id > 0) {
         const encontrado = await this.periodo_repo.findOne({ where: { id: periodo_id } });
-        if (encontrado && !esPeriodoSemestreIOculto(encontrado)) return encontrado.id;
+        if (encontrado && !esPeriodoSemestreIOculto(encontrado)) {
+          if (!priorizar_abierto || encontrado.estado !== EstadoPeriodo.CERRADO) {
+            return encontrado.id;
+          }
+        }
       }
       const abierto = await this.obtenerPeriodoAbiertoVigente();
       if (abierto) return abierto.id;
@@ -365,6 +383,17 @@ export class EvaluacionesServicio {
         ((puntaje * peso_porcentaje) / 100).toFixed(2),
       );
 
+      const datos_form_modulo =
+        evaluacion_encontrada?.datos_formulario &&
+        typeof evaluacion_encontrada.datos_formulario === 'object'
+          ? (evaluacion_encontrada.datos_formulario as Record<string, unknown>)
+          : null;
+      const documentos_modulo =
+        datos_form_modulo?.documentos &&
+        typeof datos_form_modulo.documentos === 'object'
+          ? (datos_form_modulo.documentos as Record<string, unknown>)
+          : null;
+
       detalles.push({
         modulo_id,
         nombre: evaluacion_encontrada?.modulo?.nombre ?? config.nombre,
@@ -373,6 +402,16 @@ export class EvaluacionesServicio {
         puntaje,
         contribucion_ponderada,
         estado,
+        observaciones: evaluacion_encontrada?.observaciones ?? null,
+        ...(modulo_id === 2
+          ? {
+              archivo_record_academico:
+                evaluacion_encontrada?.archivo_record_academico ?? null,
+              archivo_historial_academico:
+                evaluacion_encontrada?.archivo_historial_academico ?? null,
+              documentos: documentos_modulo,
+            }
+          : {}),
       });
     }
 
@@ -401,15 +440,19 @@ export class EvaluacionesServicio {
     }
 
     return {
-      becario_id,
-      periodo_id,
+      becario_id: becario_id_real,
+      periodo_id: periodo_id_real,
+      periodo_nombre: periodo?.nombre ?? 'Periodo Activo',
       calificacion_total_100,
       calificacion_vigesimal,
+      total_porcentual: calificacion_total_100,
+      total_vigesimal: calificacion_vigesimal,
       rendimiento,
       modulos_evaluados,
       total_modulos: Object.keys(PESOS_PONDERADOS_MODULOS).length,
       es_completa: modulos_evaluados === Object.keys(PESOS_PONDERADOS_MODULOS).length,
       detalles,
+      desglose_modulos: detalles,
       cita_biblica,
     };
   }
@@ -840,6 +883,60 @@ export class EvaluacionesServicio {
     };
   }
 
+  async validarSubidaDocumentoFirmadoF03(
+    dto: SubirDocumentoFirmadoF03Dto,
+    usuario: Usuario,
+  ): Promise<{ becario_id: number; periodo_id: number; evaluacion: Evaluacion | null }> {
+    let becario_id = dto.becario_id;
+    if (usuario.rol === Rol.BECARIO) {
+      if (this.becario_repo) {
+        const becario = await this.becario_repo.findOne({ where: { usuario_id: usuario.id } });
+        if (becario) {
+          becario_id = becario.id;
+        }
+      }
+      if (!becario_id) {
+        becario_id = usuario.id;
+      }
+    } else if (becario_id && this.becario_repo) {
+      const becario = await this.becario_repo.findOne({
+        where: [{ id: becario_id }, { usuario_id: becario_id }],
+      });
+      if (becario) {
+        becario_id = becario.id;
+      }
+    }
+
+    if (!becario_id) {
+      throw new BadRequestException('No se pudo determinar el becario para vincular el F-03 firmado');
+    }
+
+    const periodo_id = await this.resolverPeriodoIdReal(dto.periodo_id, true);
+    const modulo_1_id = 1;
+
+    let evaluacion: Evaluacion | null = null;
+    if (dto.evaluacion_id) {
+      evaluacion = await this.evaluacion_repo.findOne({ where: { id: dto.evaluacion_id } });
+    }
+    if (!evaluacion) {
+      evaluacion = await this.evaluacion_repo.findOne({
+        where: { becario_id, periodo_id, modulo_id: modulo_1_id },
+      });
+    }
+
+    if (
+      evaluacion &&
+      evaluacion.estado === EstadoEvaluacion.COMPLETADO &&
+      usuario.rol === Rol.BECARIO
+    ) {
+      throw new ConflictException(
+        'La evaluación F-03 ya fue convalidada por Administración y no puede modificarse.',
+      );
+    }
+
+    return { becario_id, periodo_id, evaluacion };
+  }
+
   async subirDocumentoFirmadoF03(
     dto: SubirDocumentoFirmadoF03Dto,
     archivo: {
@@ -868,53 +965,11 @@ export class EvaluacionesServicio {
       throw new BadRequestException('Se requiere adjuntar el archivo F-03 firmado y sellado');
     }
 
-    let becario_id = dto.becario_id;
-    if (usuario.rol === Rol.BECARIO) {
-      if (this.becario_repo) {
-        const becario = await this.becario_repo.findOne({ where: { usuario_id: usuario.id } });
-        if (becario) {
-          becario_id = becario.id;
-        }
-      }
-      if (!becario_id) {
-        becario_id = usuario.id;
-      }
-    } else if (becario_id && this.becario_repo) {
-      const becario = await this.becario_repo.findOne({
-        where: [{ id: becario_id }, { usuario_id: becario_id }],
-      });
-      if (becario) {
-        becario_id = becario.id;
-      }
-    }
-
-    if (!becario_id) {
-      throw new BadRequestException('No se pudo determinar el becario para vincular el F-03 firmado');
-    }
-
-    const p_activo = await this.obtenerPeriodoAbiertoVigente();
-    const periodo_id = dto.periodo_id || (p_activo ? p_activo.id : 2);
     const modulo_1_id = 1;
-
-    let evaluacion: Evaluacion | null = null;
-    if (dto.evaluacion_id) {
-      evaluacion = await this.evaluacion_repo.findOne({ where: { id: dto.evaluacion_id } });
-    }
-    if (!evaluacion) {
-      evaluacion = await this.evaluacion_repo.findOne({
-        where: { becario_id, periodo_id, modulo_id: modulo_1_id },
-      });
-    }
-
-    if (
-      evaluacion &&
-      evaluacion.estado === EstadoEvaluacion.COMPLETADO &&
-      usuario.rol === Rol.BECARIO
-    ) {
-      throw new ConflictException(
-        'La evaluación F-03 ya fue convalidada por Administración y no puede modificarse.',
-      );
-    }
+    let { becario_id, periodo_id, evaluacion } = await this.validarSubidaDocumentoFirmadoF03(
+      dto,
+      usuario,
+    );
 
     let evaluador_id = 1;
     if (this.evaluador_repo?.findOne) {
@@ -1645,8 +1700,10 @@ export class EvaluacionesServicio {
       if (evaluador) evaluador_id = evaluador.id;
     }
 
+    const periodo_id_real = await this.resolverPeriodoIdReal(dto.periodo_id, true);
+
     let evaluacion = await this.evaluacion_repo.findOne({
-      where: { becario_id: dto.becario_id, periodo_id: dto.periodo_id, modulo_id: 2 },
+      where: { becario_id: dto.becario_id, periodo_id: periodo_id_real, modulo_id: 2 },
     });
 
     if (evaluacion && this.esEvaluacionYaEnviada(evaluacion.estado)) {
@@ -1656,7 +1713,7 @@ export class EvaluacionesServicio {
     if (!evaluacion) {
       evaluacion = this.evaluacion_repo.create({
         becario_id: dto.becario_id,
-        periodo_id: dto.periodo_id,
+        periodo_id: periodo_id_real,
         modulo_id: 2,
         evaluador_id,
         puntaje,
@@ -1694,8 +1751,10 @@ export class EvaluacionesServicio {
       throw new NotFoundException(`No se encontró el becario con ID ${dto.becario_id}`);
     }
 
+    const periodo_id_real = await this.resolverPeriodoIdReal(dto.periodo_id, true);
+
     const evaluacion_existente_mod2 = await this.evaluacion_repo.findOne({
-      where: { becario_id: dto.becario_id, periodo_id: dto.periodo_id, modulo_id: 2 },
+      where: { becario_id: dto.becario_id, periodo_id: periodo_id_real, modulo_id: 2 },
     });
     if (evaluacion_existente_mod2 && this.esEvaluacionYaEnviada(evaluacion_existente_mod2.estado)) {
       throw new ConflictException('El formulario ya fue enviado en este periodo');
@@ -1704,13 +1763,13 @@ export class EvaluacionesServicio {
     if (this.documento_semestral_repo) {
       await this.documento_semestral_repo.delete({
         becario_id: dto.becario_id,
-        periodo_id: dto.periodo_id,
+        periodo_id: periodo_id_real,
         tipo_documento: TipoDocumentoSemestral.KARDEX,
       });
       await this.documento_semestral_repo.save(
         this.documento_semestral_repo.create({
           becario_id: dto.becario_id,
-          periodo_id: dto.periodo_id,
+          periodo_id: periodo_id_real,
           tipo_documento: TipoDocumentoSemestral.KARDEX,
           url_archivo: dto.archivo_kardex_url,
           nombre_archivo: dto.nombre_archivo_kardex,
@@ -1721,13 +1780,13 @@ export class EvaluacionesServicio {
 
       await this.documento_semestral_repo.delete({
         becario_id: dto.becario_id,
-        periodo_id: dto.periodo_id,
+        periodo_id: periodo_id_real,
         tipo_documento: TipoDocumentoSemestral.PROGRAMACION_NUEVA,
       });
       await this.documento_semestral_repo.save(
         this.documento_semestral_repo.create({
           becario_id: dto.becario_id,
-          periodo_id: dto.periodo_id,
+          periodo_id: periodo_id_real,
           tipo_documento: TipoDocumentoSemestral.PROGRAMACION_NUEVA,
           url_archivo: dto.archivo_programacion_url,
           nombre_archivo: dto.nombre_archivo_programacion,
@@ -1739,13 +1798,13 @@ export class EvaluacionesServicio {
       if (dto.archivo_carnet_url && dto.nombre_archivo_carnet) {
         await this.documento_semestral_repo.delete({
           becario_id: dto.becario_id,
-          periodo_id: dto.periodo_id,
+          periodo_id: periodo_id_real,
           tipo_documento: TipoDocumentoSemestral.CARNET_IDENTIDAD,
         });
         await this.documento_semestral_repo.save(
           this.documento_semestral_repo.create({
             becario_id: dto.becario_id,
-            periodo_id: dto.periodo_id,
+            periodo_id: periodo_id_real,
             tipo_documento: TipoDocumentoSemestral.CARNET_IDENTIDAD,
             url_archivo: dto.archivo_carnet_url,
             nombre_archivo: dto.nombre_archivo_carnet,
@@ -1785,7 +1844,7 @@ export class EvaluacionesServicio {
     }
 
     let evaluacion = await this.evaluacion_repo.findOne({
-      where: { becario_id: dto.becario_id, periodo_id: dto.periodo_id, modulo_id: 2 },
+      where: { becario_id: dto.becario_id, periodo_id: periodo_id_real, modulo_id: 2 },
     });
 
     if (evaluacion && this.esEvaluacionYaEnviada(evaluacion.estado)) {
@@ -1820,7 +1879,7 @@ export class EvaluacionesServicio {
     if (!evaluacion) {
       evaluacion = this.evaluacion_repo.create({
         becario_id: dto.becario_id,
-        periodo_id: dto.periodo_id,
+        periodo_id: periodo_id_real,
         modulo_id: 2,
         evaluador_id,
         puntaje,
@@ -2000,20 +2059,25 @@ export class EvaluacionesServicio {
   }
 
   async obtenerEvaluacionAcademicaBecario(becario_id: number, periodo_id: number) {
+    const becario_id_real = await this.resolverBecarioIdParaConsulta(becario_id);
+    const periodo_id_real = await this.resolverPeriodoIdReal(periodo_id);
+
     const evaluacion = await this.evaluacion_repo.findOne({
-      where: { becario_id, periodo_id, modulo_id: 2 },
+      where: { becario_id: becario_id_real, periodo_id: periodo_id_real, modulo_id: 2 },
       relations: { becario: true, periodo: true },
     });
 
     let documentos: DocumentoSemestralBecario[] = [];
     if (this.documento_semestral_repo) {
       documentos = await this.documento_semestral_repo.find({
-        where: { becario_id, periodo_id },
+        where: { becario_id: becario_id_real, periodo_id: periodo_id_real },
         order: { created_at: 'ASC' },
       });
     }
 
     return {
+      becario_id: becario_id_real,
+      periodo_id: periodo_id_real,
       evaluacion,
       documentos,
     };
@@ -2376,17 +2440,13 @@ export class EvaluacionesServicio {
     }
 
     let periodo_id = dto.periodo_id;
-    if (!periodo_id && this.periodo_repo?.findOne) {
-      if (dto.periodo) {
-        const p_por_nombre = await this.periodo_repo.findOne({ where: { nombre: dto.periodo } });
-        if (p_por_nombre) periodo_id = p_por_nombre.id;
-      }
-      if (!periodo_id) {
-        const p_activo = await this.periodo_repo.findOne({ where: { estado: EstadoPeriodo.ABIERTO } });
-        if (p_activo) periodo_id = p_activo.id;
+    if ((!periodo_id || periodo_id <= 0) && this.periodo_repo?.findOne && dto.periodo) {
+      const p_por_nombre = await this.periodo_repo.findOne({ where: { nombre: dto.periodo } });
+      if (p_por_nombre && !esPeriodoSemestreIOculto(p_por_nombre)) {
+        periodo_id = p_por_nombre.id;
       }
     }
-    if (!periodo_id) periodo_id = 2;
+    periodo_id = await this.resolverPeriodoIdReal(periodo_id, true);
 
     let evaluador_id = 1;
     if (this.evaluador_repo?.findOne) {
@@ -4259,6 +4319,69 @@ export class EvaluacionesServicio {
     };
   }
 
+  async validarSubidaDocumentoAcademico(
+    dto: SubirDocumentoAcademicoDto,
+    usuario: Usuario,
+  ): Promise<{ becario_id: number; periodo_id: number; evaluacion: Evaluacion | null }> {
+    let becario_id = dto.becario_id;
+    if (usuario.rol === Rol.BECARIO) {
+      if (this.becario_repo) {
+        const becario = await this.becario_repo.findOne({ where: { usuario_id: usuario.id } });
+        if (becario) {
+          becario_id = becario.id;
+        }
+      }
+      if (!becario_id) {
+        becario_id = usuario.id;
+      }
+    } else if (!becario_id) {
+      becario_id = 1;
+    }
+
+    const periodo_id = await this.resolverPeriodoIdReal(dto.periodo_id, true);
+
+    const evaluacion = await this.evaluacion_repo.findOne({
+      where: { becario_id, periodo_id, modulo_id: 2 },
+    });
+
+    if (evaluacion) {
+      const ya_finalizada =
+        evaluacion.estado === EstadoEvaluacion.COMPLETADO ||
+        evaluacion.estado === EstadoEvaluacion.PRE_EVALUADO;
+
+      if (ya_finalizada) {
+        throw new ConflictException('El formulario ya fue enviado en este periodo');
+      }
+
+      if (this.esEvaluacionYaEnviada(evaluacion.estado)) {
+        const url_record = evaluacion.archivo_record_academico;
+        const url_historial = evaluacion.archivo_historial_academico;
+
+        const existe_record = Boolean(url_record)
+          ? this.almacenamiento_servicio
+            ? await this.almacenamiento_servicio.existeArchivoPorUrl(url_record)
+            : true
+          : false;
+        const existe_historial = Boolean(url_historial)
+          ? this.almacenamiento_servicio
+            ? await this.almacenamiento_servicio.existeArchivoPorUrl(url_historial)
+            : true
+          : false;
+
+        const ambos_documentos_validos = existe_record && existe_historial;
+        const mismo_documento_repetido =
+          (dto.tipo_documento === 'record_academico' && existe_record) ||
+          (dto.tipo_documento === 'historial_academico' && existe_historial);
+
+        if (ambos_documentos_validos || mismo_documento_repetido) {
+          throw new ConflictException('El formulario ya fue enviado en este periodo');
+        }
+      }
+    }
+
+    return { becario_id, periodo_id, evaluacion };
+  }
+
   async subirDocumentoAcademico(
     dto: SubirDocumentoAcademicoDto,
     archivo: {
@@ -4274,20 +4397,10 @@ export class EvaluacionesServicio {
       throw new BadRequestException('Se requiere adjuntar un archivo válido');
     }
 
-    let becario_id = dto.becario_id;
-    if (usuario.rol === Rol.BECARIO) {
-      if (this.becario_repo) {
-        const becario = await this.becario_repo.findOne({ where: { usuario_id: usuario.id } });
-        if (becario) {
-          becario_id = becario.id;
-        }
-      }
-      if (!becario_id) {
-        becario_id = usuario.id;
-      }
-    } else if (!becario_id) {
-      becario_id = 1;
-    }
+    let { becario_id, periodo_id, evaluacion } = await this.validarSubidaDocumentoAcademico(
+      dto,
+      usuario,
+    );
 
     const archivo_nombre = archivo.originalname || archivo.filename || 'documento.pdf';
     const archivo_url =
@@ -4309,26 +4422,6 @@ export class EvaluacionesServicio {
         evaluador = await this.evaluador_repo.save(evaluador);
       }
       if (evaluador) evaluador_id = evaluador.id;
-    }
-
-    let evaluacion = await this.evaluacion_repo.findOne({
-      where: { becario_id, periodo_id: dto.periodo_id, modulo_id: 2 },
-    });
-
-    if (evaluacion) {
-      const ya_finalizada =
-        evaluacion.estado === EstadoEvaluacion.COMPLETADO ||
-        evaluacion.estado === EstadoEvaluacion.PRE_EVALUADO;
-      const ambos_documentos_subidos = Boolean(
-        evaluacion.archivo_record_academico && evaluacion.archivo_historial_academico,
-      );
-      const mismo_documento_repetido =
-        (dto.tipo_documento === 'record_academico' && Boolean(evaluacion.archivo_record_academico)) ||
-        (dto.tipo_documento === 'historial_academico' && Boolean(evaluacion.archivo_historial_academico));
-
-      if (ya_finalizada || (this.esEvaluacionYaEnviada(evaluacion.estado) && (ambos_documentos_subidos || mismo_documento_repetido))) {
-        throw new ConflictException('El formulario ya fue enviado en este periodo');
-      }
     }
 
     const datos_previos = (evaluacion?.datos_formulario as Record<string, any>) || {};
@@ -4354,7 +4447,7 @@ export class EvaluacionesServicio {
     if (!evaluacion) {
       evaluacion = this.evaluacion_repo.create({
         becario_id,
-        periodo_id: dto.periodo_id,
+        periodo_id,
         modulo_id: 2,
         evaluador_id,
         estado: EstadoEvaluacion.EN_REVISION_ADMINISTRACION,
@@ -4384,14 +4477,14 @@ export class EvaluacionesServicio {
 
       await this.documento_semestral_repo.delete({
         becario_id,
-        periodo_id: dto.periodo_id,
+        periodo_id,
         tipo_documento: tipo_semestral,
       });
 
       await this.documento_semestral_repo.save(
         this.documento_semestral_repo.create({
           becario_id,
-          periodo_id: dto.periodo_id,
+          periodo_id,
           tipo_documento: tipo_semestral,
           url_archivo: archivo_url,
           nombre_archivo: archivo_nombre,
