@@ -43,6 +43,7 @@ import {
   obtenerPeriodoActualBolivia,
   obtenerPeriodoCorteDesdeFechaIso,
   obtenerRangoMesBolivia,
+  ZONA_HORARIA_BOLIVIA,
 } from '../../utilidades/fecha-bolivia.utilidad';
 
 export type ClaveFirmanteInstitucional = 'ruth' | 'pamela' | 'samuel';
@@ -157,13 +158,71 @@ export function formatearHorarioPracticaBecario(
   return 'Horario flexible de prácticas (Meta: 9h/sem · 36h/mes)';
 }
 
+export function formatearFechaBolivia(fecha: Date = new Date()): string {
+  return fecha.toLocaleDateString('es-BO', {
+    timeZone: ZONA_HORARIA_BOLIVIA,
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+  });
+}
+
+export function formatearHoraBolivia(fecha: Date = new Date()): string {
+  return fecha.toLocaleTimeString('es-BO', {
+    timeZone: ZONA_HORARIA_BOLIVIA,
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
+}
+
+export function formatearFechaHoraBolivia(fecha: Date = new Date()): string {
+  return `${formatearFechaBolivia(fecha)} ${formatearHoraBolivia(fecha)}`;
+}
+
+export function esRegistroAsistenciaPracticas(tipo?: string | null): boolean {
+  const normalizado = String(tipo ?? '')
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[_-]+/g, ' ')
+    .replace(/\s+/g, ' ');
+  return normalizado === TipoAsistencia.PRACTICAS || normalizado === 'practica';
+}
+
+export function formatearActividadPasajeMayusculas(tipo?: string | null): string {
+  const limpio = String(tipo ?? '').trim();
+  if (!limpio) return 'PRÁCTICAS';
+  const normalizado = limpio
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[_-]+/g, ' ')
+    .replace(/\s+/g, ' ');
+  if (normalizado === 'practicas' || normalizado === 'practica') {
+    return 'PRÁCTICAS';
+  }
+  if (normalizado === 'acciones servicio' || normalizado === 'acciones de servicio') {
+    return 'ACCIONES DE SERVICIO';
+  }
+  if (normalizado === 'escuela lideres' || normalizado === 'escuela de lideres') {
+    return 'ESCUELA DE LÍDERES';
+  }
+  return limpio.replace(/_/g, ' ').toUpperCase();
+}
+
 export function calcularSegundosAsistenciaExactos(registro: {
   tipo?: string | null;
   hora_ingreso?: string | null;
   hora_salida?: string | null;
   horas_trabajadas?: number | string | null;
 }): number {
-  if (registro.tipo === TipoAsistencia.ESCUELA_LIDERES) {
+  if (
+    registro.tipo !== undefined &&
+    registro.tipo !== null &&
+    !esRegistroAsistenciaPracticas(registro.tipo)
+  ) {
     return 0;
   }
   const ingreso = String(registro.hora_ingreso || '').trim();
@@ -544,7 +603,7 @@ export class PdfServicio {
         <body>
           <div class="membrete">
             <div>
-              <h1>FUNDACIÓN DIACONÍA FRIF-IFD · PROGRAMA BUMAN-D</h1>
+              <h1>DIACONÍA FRIF-IFD · PROGRAMA BUMAN-D</h1>
               <p>Sistema Integral de Becas Universitarias — Módulo 01 (Liderazgo en la Iglesia)</p>
             </div>
             <div style="text-align:right;font-size:9px;">
@@ -926,7 +985,7 @@ export class PdfServicio {
             <div class="meta-grid">
               <div class="meta-item"><strong>Evento:</strong> ${evento_activo.titulo}</div>
               <div class="meta-item"><strong>Tipo:</strong> ${evento_activo.tipo_evento?.toUpperCase()}</div>
-              <div class="meta-item"><strong>Fecha:</strong> ${new Date(evento_activo.fecha).toLocaleDateString('es-BO')}</div>
+              <div class="meta-item"><strong>Fecha:</strong> ${extraerFechaIsoSinDesfase(evento_activo.fecha) || formatearFechaBolivia(new Date(evento_activo.fecha))}</div>
               <div class="meta-item"><strong>Horario:</strong> ${evento_activo.hora_inicio} - ${evento_activo.hora_fin}</div>
               <div class="meta-item"><strong>Lugar:</strong> ${evento_activo.direccion_referencia}</div>
               <div class="meta-item"><strong>Geocerca:</strong> Tolerancia de ${evento_activo.radio_tolerancia_m || 100}m</div>
@@ -965,11 +1024,11 @@ export class PdfServicio {
           </table>
 
           <div class="meta-box" style="margin-top: 24px;">
-            <strong>Revisado / Aprobado en sistema por:</strong> Mentor Institucional (${evento_activo.creador?.nombre || 'Control y Aprobación'}) · Dirección BUMAND (Conformidad y Archivo) · Fecha y Hora de emisión: ${new Date().toLocaleString('es-BO')}
+            <strong>Revisado / Aprobado en sistema por:</strong> Mentor Institucional (${evento_activo.creador?.nombre || 'Control y Aprobación'}) · Dirección BUMAND (Conformidad y Archivo) · Fecha y Hora de emisión: ${formatearFechaHoraBolivia()}
           </div>
 
           <div class="footer-note">
-            Documento generado digitalmente por el Sistema BUMAND el ${new Date().toLocaleString('es-BO')} con certificación geodésica WGS84.
+            Documento generado digitalmente por el Sistema BUMAND el ${formatearFechaHoraBolivia()} con certificación geodésica WGS84.
           </div>
         </body>
       </html>
@@ -1263,11 +1322,11 @@ export class PdfServicio {
             </div>
 
             <div style="margin-top: 20px; padding: 8px 12px; background-color: #eff4f6; border: 1px solid #cbd5dc; border-radius: 4px; font-size: 9px;">
-              <strong>Revisado / Aprobado en sistema por:</strong> Mentor(a) de Evaluaciones (Coordinación Académica BUMAND) · Dirección Ejecutiva (Programa de Becas BUMAND) · Fecha y Hora de emisión: ${new Date().toLocaleDateString('es-BO')} ${new Date().toLocaleTimeString('es-BO')}
+              <strong>Revisado / Aprobado en sistema por:</strong> Mentor(a) de Evaluaciones (Coordinación Académica BUMAND) · Dirección Ejecutiva (Programa de Becas BUMAND) · Fecha y Hora de emisión: ${formatearFechaHoraBolivia()}
             </div>
 
             <div class="footer-note">
-              Documento oficial generado por el Sistema BUMAND el ${new Date().toLocaleDateString('es-BO')} a las ${new Date().toLocaleTimeString('es-BO')}.
+              Documento oficial generado por el Sistema BUMAND el ${formatearFechaBolivia()} a las ${formatearHoraBolivia()}.
             </div>
           </div>
         </body>
@@ -1371,7 +1430,7 @@ export class PdfServicio {
         carrera,
         sede,
         tipo: tipo_str,
-        fecha: r.fecha ? new Date(r.fecha).toLocaleDateString('es-BO') : inicio_str,
+        fecha: extraerFechaIsoSinDesfase(r.fecha) || inicio_str,
         previsto,
         real,
         retraso_m,
@@ -1561,7 +1620,8 @@ export class PdfServicio {
               width: 100%;
               display: table;
               table-layout: fixed;
-              margin-top: 18px;
+              margin-top: 48px;
+              page-break-inside: avoid;
             }
             .firma-col {
               display: table-cell;
@@ -1593,7 +1653,7 @@ export class PdfServicio {
           <table class="header-table">
             <tr>
               <td>
-                <div class="header-title">Fundación Diaconía FRIF-IFD · Programa BUMAND</div>
+                <div class="header-title">Diaconía FRIF-IFD · Programa BUMAND</div>
                 <div class="header-subtitle">Acta Oficial de Auditoría y Corte Semanal de Asistencia y Puntualidad</div>
               </td>
               <td style="text-align: right;">
@@ -1610,7 +1670,7 @@ export class PdfServicio {
               <span class="meta-item"><span class="meta-label">Segmentación:</span> <span class="meta-val">${tipo_filtro_nombre}</span></span>
             </div>
             <div>
-              <span class="meta-label">Fecha de Emisión:</span> <span class="meta-val">${fecha_actual.toLocaleDateString('es-BO')} ${fecha_actual.toLocaleTimeString('es-BO', { hour: '2-digit', minute: '2-digit' })}</span>
+              <span class="meta-label">Fecha de Emisión:</span> <span class="meta-val">${formatearFechaHoraBolivia(fecha_actual)}</span>
             </div>
           </div>
 
@@ -1667,15 +1727,15 @@ export class PdfServicio {
 
           <div class="meta-box" style="margin-top: 14px;">
             <div>
-              <strong>Revisado / Aprobado en sistema por:</strong> Lic. Coordinación Nacional BUMAND · Mentor de Práctica Institucional · Auditoría y Control de Asistencia (Fundación Diaconía FRIF-IFD)
+              <strong>Revisado / Aprobado en sistema por:</strong> Lic. Coordinación Nacional BUMAND · Mentor de Práctica Institucional · Auditoría y Control de Asistencia (Diaconía FRIF-IFD)
             </div>
             <div>
-              <strong>Fecha y Hora de emisión:</strong> ${fecha_actual.toLocaleDateString('es-BO')} ${fecha_actual.toLocaleTimeString('es-BO', { hour: '2-digit', minute: '2-digit' })}
+              <strong>Fecha y Hora de emisión:</strong> ${formatearFechaHoraBolivia(fecha_actual)}
             </div>
           </div>
 
           <div class="footer-nota">
-            Acta oficial generada mediante Puppeteer por el Sistema BUMAND (v2.0) · Verificación de geocercas WGS84 y tolerancia horaria institucional.
+            Acta oficial generada por el Sistema BUMAND (v2.0) · Verificación de geocercas WGS84 y tolerancia horaria institucional.
           </div>
         </body>
       </html>
@@ -1684,7 +1744,7 @@ export class PdfServicio {
     const datos_nativo_corte: DatosPdfCorteAsistencia = {
       ventana_texto: `${inicio_str} al ${fin_str}`,
       segmentacion: tipo_filtro_nombre,
-      fecha_emision: `${fecha_actual.toLocaleDateString('es-BO')} ${fecha_actual.toLocaleTimeString('es-BO', { hour: '2-digit', minute: '2-digit' })}`,
+      fecha_emision: formatearFechaHoraBolivia(fecha_actual),
       total_registros,
       pct_puntualidad,
       incidencias_retraso: con_retraso.length,
@@ -1797,7 +1857,7 @@ export class PdfServicio {
     const sede_estudiante =
       becario?.lugar_practica?.nombre || becario?.ubicacion || 'Oficina Central Bloque A';
     const supervisor_nombre =
-      becario?.supervisor?.nombre?.trim() || 'Mentor / Supervisor Asignado';
+      becario?.supervisor?.nombre?.trim() || 'Mentor Asignado';
     const variantes_periodo = construirVariantesPeriodo(anio, mes_num);
     const becario_id_objetivo = becario ? becario.id : opciones.becario_id;
 
@@ -1917,30 +1977,40 @@ export class PdfServicio {
 
     const nombres_dias = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
 
-    let items_render = recorridos_reembolsables.map((r, idx) => {
+    const items_render = recorridos_reembolsables.map((r, idx) => {
       const fecha_fmt = extraerFechaIsoSinDesfase(r.fecha) || fecha_inicio;
       const [anio_r, mes_r, dia_r] = fecha_fmt.split('-').map(Number);
       const fecha_utc = new Date(Date.UTC(anio_r, mes_r - 1, dia_r, 12, 0, 0));
       const dia_str = nombres_dias[fecha_utc.getUTCDay()];
       const tarifa_num = Number(r.tarifa) || 0;
       const tramo_str =
-        r.tramo === Tramo.VUELTA || String(r.tramo).toLowerCase() === 'vuelta' ? 'Vuelta' : 'Ida';
-      const calles =
-        r.calles_declaradas || (r as any).callesDeclaradas || 'Ruta troncal directa';
-      const medio =
-        r.medio_transporte || (r as any).medioTransporte || 'Minibús';
-      const actividad =
-        r.tipo_actividad || (r as any).tipoActividad || 'Prácticas';
-      const apoyo =
-        r.apoyo_realizado || (r as any).apoyoRealizado || 'Apoyo administrativo y operativo';
+        r.tramo === Tramo.VUELTA || String(r.tramo).toLowerCase() === 'vuelta' ? 'VUELTA' : 'IDA';
+      const calles = String(
+        r.calles_declaradas || (r as any).callesDeclaradas || 'RUTA TRONCAL DIRECTA',
+      )
+        .trim()
+        .toUpperCase();
+      const medio = String(
+        r.medio_transporte || (r as any).medioTransporte || 'MINIBÚS',
+      )
+        .trim()
+        .toUpperCase();
+      const actividad = formatearActividadPasajeMayusculas(
+        r.tipo_actividad || (r as any).tipoActividad,
+      );
+      const apoyo = String(
+        r.apoyo_realizado || (r as any).apoyoRealizado || 'APOYO ADMINISTRATIVO Y OPERATIVO',
+      )
+        .trim()
+        .toUpperCase();
 
       return {
         numero: idx + 1,
         fecha: fecha_fmt,
         dia_semana: dia_str,
         tramo: tramo_str,
-        origen: r.origen,
-        destino: r.destino,
+        origen: String(r.origen || '').trim().toUpperCase(),
+        destino: String(r.destino || '').trim().toUpperCase(),
         calles_declaradas: calles,
         medio_transporte: medio,
         tipo_actividad: actividad,
@@ -1954,8 +2024,8 @@ export class PdfServicio {
     const total_bruto = total_centavos / 100;
     const total_devolucion = devolucion_centavos / 100;
     const total_tramos = items_render.length;
-    const tramos_ida = items_render.filter((i) => i.tramo === 'Ida').length;
-    const tramos_vuelta = items_render.filter((i) => i.tramo === 'Vuelta').length;
+    const tramos_ida = items_render.filter((i) => i.tramo === 'IDA').length;
+    const tramos_vuelta = items_render.filter((i) => i.tramo === 'VUELTA').length;
     const dias_unicos = new Set(items_render.map((i) => i.fecha)).size;
 
     const html = this.generarExpedienteRecorridosEstudianteHtml({
@@ -2044,10 +2114,20 @@ export class PdfServicio {
     dias_unicos: number;
   }): string {
     const fecha_actual = new Date();
+    const fecha_emision_bo = formatearFechaBolivia(fecha_actual);
 
     const filas_html = datos.items
-      .map(
-        (it) => `
+      .map((it) => {
+        const tramo_norm =
+          String(it.tramo || '').trim().toUpperCase() === 'VUELTA' ? 'VUELTA' : 'IDA';
+        const medio_norm = String(it.medio_transporte || 'MINIBÚS').trim().toUpperCase();
+        const origen_norm = String(it.origen || '').trim().toUpperCase();
+        const destino_norm = String(it.destino || '').trim().toUpperCase();
+        const calles_norm = String(it.calles_declaradas || '').trim().toUpperCase();
+        const actividad_norm = formatearActividadPasajeMayusculas(it.tipo_actividad);
+        const apoyo_norm = String(it.apoyo_realizado || '').trim().toUpperCase();
+
+        return `
         <tr>
           <td style="text-align: center; font-weight: bold; font-family: monospace;">${it.numero}</td>
           <td style="text-align: center; font-family: monospace;">
@@ -2055,27 +2135,27 @@ export class PdfServicio {
             <small style="color: #64748B;">${it.dia_semana}</small>
           </td>
           <td style="text-align: center;">
-            <span class="badge ${it.tramo === 'Ida' ? 'badge-ida' : 'badge-vuelta'}">${it.tramo}</span>
+            <span class="badge ${tramo_norm === 'IDA' ? 'badge-ida' : 'badge-vuelta'}">${tramo_norm}</span>
           </td>
           <td>
-            <span class="badge badge-transporte">${it.medio_transporte}</span>
+            <span class="badge badge-transporte">${medio_norm}</span>
           </td>
           <td>
-            <strong>${it.origen}</strong> <span style="color: #94A3B8;">&rarr;</span> <span style="color: #0284C7; font-weight: 500;">${it.calles_declaradas}</span> <span style="color: #94A3B8;">&rarr;</span> <strong>${it.destino}</strong>
+            <strong>${origen_norm}</strong> <span style="color: #94A3B8;">&rarr;</span> <span style="color: #0284C7; font-weight: 500;">${calles_norm}</span> <span style="color: #94A3B8;">&rarr;</span> <strong>${destino_norm}</strong>
           </td>
           <td style="color: #334155; font-size: 8.5px;">
-            ${it.calles_declaradas}
+            ${calles_norm}
           </td>
           <td>
-            <span class="badge badge-actividad">${it.tipo_actividad}</span><br/>
-            <small style="color: #64748B;">${it.apoyo_realizado}</small>
+            <span class="badge badge-actividad">${actividad_norm}</span><br/>
+            <small style="color: #64748B;">${apoyo_norm}</small>
           </td>
           <td style="text-align: right; font-family: monospace; font-weight: bold; color: #063A6B; white-space: nowrap;">
             Bs ${it.tarifa.toFixed(2)}
           </td>
         </tr>
-      `,
-      )
+      `;
+      })
       .join('');
 
     return `
@@ -2243,18 +2323,19 @@ export class PdfServicio {
               width: 100%;
               display: table;
               table-layout: fixed;
-              margin-top: 16px;
+              margin-top: 56px;
+              page-break-inside: avoid;
             }
             .firma-col {
               display: table-cell;
               text-align: center;
-              padding: 0 15px;
+              padding: 0 24px;
             }
             .firma-linea {
               border-top: 1px solid #475569;
-              padding-top: 4px;
+              padding-top: 5px;
               font-weight: bold;
-              font-size: 8px;
+              font-size: 8.5px;
               color: #1E293B;
             }
             .firma-cargo {
@@ -2275,8 +2356,8 @@ export class PdfServicio {
           <table class="header-table">
             <tr>
               <td>
-                <div class="header-title">FORMULARIO PARA CONTABILIDAD Y RSD · PROGRAMA BUMAND</div>
-                <div class="header-subtitle">Fundación Diaconía FRIF-IFD · Expediente Mensual de Recorridos y Liquidación de Pasajes (80%)</div>
+                <div class="header-title">FORMULARIO PARA CONTABILIDAD Y RSD — PROGRAMA BUMAND</div>
+                <div class="header-subtitle">Diaconía FRIF-IFD · Expediente Mensual de Recorridos y Liquidación de Pasajes (80%)</div>
               </td>
               <td style="text-align: right;">
                 <span style="background: #063A6B; color: #F8C766; font-size: 9px; font-weight: bold; padding: 4px 8px; border-radius: 4px; font-family: monospace;">
@@ -2315,7 +2396,7 @@ export class PdfServicio {
             <div class="kpi-col">
               <div class="kpi-card">
                 <div class="kpi-title">Desglose Tramos</div>
-                <div class="kpi-value" style="font-size: 11px;">${datos.tramos_ida} Ida · ${datos.tramos_vuelta} Vuelta</div>
+                <div class="kpi-value" style="font-size: 11px;">${datos.tramos_ida} IDA · ${datos.tramos_vuelta} VUELTA</div>
               </div>
             </div>
             <div class="kpi-col">
@@ -2351,7 +2432,7 @@ export class PdfServicio {
             <tfoot>
               <tr class="tabla-totales">
                 <td colspan="7" style="text-align: right; padding: 6px 10px; font-size: 9px;">
-                  <strong>TOTAL GASTO DECLARADO: Bs ${datos.total_bruto.toFixed(2)} &nbsp;&nbsp;|&nbsp;&nbsp; MONTO REEMBOLSO OFICIAL BUMAND (80% EN CENTAVOS):</strong>
+                  <strong>TOTAL GASTO DECLARADO: Bs ${datos.total_bruto.toFixed(2)} &nbsp;&nbsp;|&nbsp;&nbsp; MONTO REEMBOLSO OFICIAL BUMAND (80%):</strong>
                 </td>
                 <td style="text-align: right; font-family: monospace; font-size: 11px; font-weight: 900; color: #B45309; padding: 6px 5px;">
                   Bs ${datos.total_devolucion.toFixed(2)}
@@ -2361,33 +2442,32 @@ export class PdfServicio {
           </table>
 
           <div class="declaracion-jurada">
-            <strong>Declaración Jurada y Certificación Institucional:</strong> El suscrito estudiante becario declara bajo fe de juramento que la información de tramos, medios de locomoción, tarifas y calles consignada en el presente expediente corresponde fehacientemente a los desplazamientos efectuados para el cumplimiento estricto de sus actividades y servicio institucional. La liquidación de viáticos (80%) se efectúa en observancia a la directriz BUMAND y corte reglamentario a partir del día 24 de cada mes.
+            <strong>Declaración Jurada y Certificación Institucional:</strong> El suscrito estudiante becario declara bajo fe de juramento que la información de tramos, medios de locomoción, tarifas y calles consignada en el presente expediente corresponde fehacientemente a los desplazamientos efectuados para el cumplimiento estricto de sus actividades y servicio institucional.
           </div>
 
           <div class="meta-box" style="margin-top: 12px;">
-            <div class="meta-col">
+            <div class="meta-col" style="width: 70%;">
               <div class="meta-item"><strong>Registrado en sistema por:</strong> ${datos.nombre_estudiante} (Estudiante Becario · C.I. ${datos.ci_estudiante})</div>
-              <div class="meta-item"><strong>Revisado / Aprobado en sistema por:</strong> ${datos.supervisor_nombre} (Mentor Asignado BUMAND · ${datos.sede_estudiante})</div>
+              <div class="meta-item"><strong>Revisado / Aprobado en sistema por:</strong> ${datos.supervisor_nombre || 'Mentor Asignado'} (Mentor Asignado · ${datos.sede_estudiante})</div>
             </div>
-            <div class="meta-col">
-              <div class="meta-item"><strong>Convalidación Institucional:</strong> Directiva Diaconía FRIF-IFD (Visto Bueno y Liquidación · Contabilidad y RSD)</div>
-              <div class="meta-item"><strong>Fecha y Hora de emisión:</strong> ${fecha_actual.toLocaleDateString('es-BO')} ${fecha_actual.toLocaleTimeString('es-BO', { hour: '2-digit', minute: '2-digit' })}</div>
+            <div class="meta-col" style="width: 30%; text-align: right;">
+              <div class="meta-item"><strong>Fecha de emisión:</strong> ${fecha_emision_bo}</div>
             </div>
           </div>
 
           <div class="firmas-row">
             <div class="firma-col">
-              <div class="firma-linea">${datos.supervisor_nombre}</div>
-              <div class="firma-cargo">MENTOR ASIGNADO BUMAND</div>
+              <div class="firma-linea">${datos.nombre_estudiante}</div>
+              <div class="firma-cargo">Firma del Estudiante</div>
             </div>
             <div class="firma-col">
-              <div class="firma-linea">Directiva Diaconía FRIF-IFD</div>
-              <div class="firma-cargo">CONFORMIDAD INSTITUCIONAL</div>
+              <div class="firma-linea">${datos.supervisor_nombre || 'Mentor Asignado'}</div>
+              <div class="firma-cargo">Firma y Sello del Mentor</div>
             </div>
           </div>
 
           <div class="footer-nota">
-            Expediente oficial generado mediante Puppeteer por el Sistema BUMAND (v2.0) · Emisión: ${fecha_actual.toLocaleDateString('es-BO')} ${fecha_actual.toLocaleTimeString('es-BO', { hour: '2-digit', minute: '2-digit' })} · Tarifario Oficial Vigente La Paz - El Alto.
+            Expediente oficial generado por el Sistema BUMAND · Fecha: ${fecha_emision_bo}
           </div>
         </body>
       </html>
@@ -2457,11 +2537,17 @@ export class PdfServicio {
           inicio: fecha_inicio,
           fin: fecha_fin,
         })
+        .andWhere('asistencia.tipo = :tipoPracticas', {
+          tipoPracticas: TipoAsistencia.PRACTICAS,
+        })
         .orderBy('asistencia.fecha', 'ASC')
         .addOrderBy('asistencia.hora_ingreso', 'ASC')
         .addOrderBy('asistencia.id', 'ASC');
 
-      asistencias_db = deduplicarRegistrosAsistencia(await qb.getMany());
+      const asistencias_practicas = (await qb.getMany()).filter((a) =>
+        esRegistroAsistenciaPracticas(a.tipo),
+      );
+      asistencias_db = deduplicarRegistrosAsistencia(asistencias_practicas);
     }
 
     const nombres_dias = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
@@ -2534,23 +2620,9 @@ export class PdfServicio {
       total_dias > 0 ? ((asistencias_conformes / total_dias) * 100).toFixed(1) : '0.0';
     const minutos_totales_retraso = retrasos.reduce((acc, i) => acc + i.retraso_m, 0);
 
-    const horas_practicas = formatearSegundosAHhmmss(
-      items_render
-        .filter((i) => i.tipo === 'Prácticas')
-        .reduce((acc, i) => acc + i.segundos_item, 0),
-    );
-
-    const horas_lideres = formatearSegundosAHhmmss(
-      items_render
-        .filter((i) => i.tipo === 'Escuela de Líderes')
-        .reduce((acc, i) => acc + i.segundos_item, 0),
-    );
-
-    const horas_servicio = formatearSegundosAHhmmss(
-      items_render
-        .filter((i) => i.tipo === 'Acciones de Servicio')
-        .reduce((acc, i) => acc + i.segundos_item, 0),
-    );
+    const horas_practicas = horas_totales_hms;
+    const horas_lideres = '00:00:00';
+    const horas_servicio = '00:00:00';
 
     const html = this.generarAsistenciaMensualEstudianteHtml({
       nombre_estudiante,
@@ -2600,8 +2672,8 @@ export class PdfServicio {
       })),
       horas_totales_hms,
       horas_practicas,
-      horas_lideres,
-      horas_servicio,
+      meta_horas_hms,
+      pct_avance,
     };
 
     const bufer = await this.generarPdf(
@@ -2670,42 +2742,39 @@ export class PdfServicio {
     horas_servicio: string;
   }): string {
     const fecha_actual = new Date();
-    const fecha_bo = obtenerFechaHoraBolivia();
+    const fecha_bo = obtenerFechaHoraBolivia(fecha_actual);
     const fecha_la_paz = `${String(fecha_bo.dia).padStart(2, '0')}-${String(fecha_bo.mes).padStart(2, '0')}-${fecha_bo.anio}`;
+    const fecha_emision_bo = formatearFechaHoraBolivia(fecha_actual);
+    const items_practicas = (datos.items || [])
+      .filter((it) => !it.tipo || esRegistroAsistenciaPracticas(it.tipo))
+      .map((it, idx) => ({ ...it, numero: idx + 1 }));
     const horas_totales_hms =
       datos.horas_totales_hms || formatearHorasDecimalAHhmmss(datos.horas_totales);
+    const horas_practicas_hms = datos.horas_practicas?.includes(':')
+      ? datos.horas_practicas
+      : horas_totales_hms;
     const meta_horas_hms =
       datos.meta_horas_hms || formatearHorasDecimalAHhmmss(datos.meta_horas);
     const horario_practica_texto =
       datos.horario_practica || 'Horario flexible de prácticas (Meta: 9h/sem · 36h/mes)';
 
     const filas_html =
-      datos.items.length > 0
-        ? datos.items
+      items_practicas.length > 0
+        ? items_practicas
             .map((it) => {
-              const clase_tipo =
-                it.tipo === 'Escuela de Líderes'
-                  ? 'badge-lideres'
-                  : it.tipo === 'Acciones de Servicio'
-                  ? 'badge-servicio'
-                  : 'badge-practicas';
               const es_sin_salida =
                 !it.hora_salida ||
                 it.hora_salida === '—' ||
                 it.hora_salida.toLowerCase().includes('sin salida');
-              const salida_mostrar =
-                es_sin_salida && it.tipo !== 'Escuela de Líderes'
-                  ? 'Sin salida'
-                  : it.hora_salida || '—';
+              const salida_mostrar = es_sin_salida
+                ? 'Sin salida'
+                : it.hora_salida || '—';
               return `
         <tr style="background-color: ${it.es_retraso ? '#FEFCE8' : '#FFFFFF'};">
           <td style="text-align: center; font-weight: 700; font-family: monospace;">${it.numero}</td>
           <td style="text-align: center; font-family: monospace;">
             <strong>${it.fecha}</strong><br/>
             <small style="color: #64748B;">${it.dia_semana}</small>
-          </td>
-          <td style="text-align: center;">
-            <span class="badge ${clase_tipo}">${it.tipo}</span>
           </td>
           <td style="text-align: center; font-family: monospace;">
             <strong>${it.hora_ingreso || '—'}</strong>
@@ -2724,8 +2793,8 @@ export class PdfServicio {
             .join('')
         : `
         <tr>
-          <td colspan="6" style="text-align: center; padding: 14px; color: #64748B;">
-            Sin marcaciones registradas en el periodo seleccionado.
+          <td colspan="5" style="text-align: center; padding: 14px; color: #64748B;">
+            Sin marcaciones de prácticas registradas en el periodo seleccionado.
           </td>
         </tr>
       `;
@@ -2873,7 +2942,7 @@ export class PdfServicio {
               width: 100%;
               display: table;
               table-layout: fixed;
-              margin-top: 46px;
+              margin-top: 56px;
               page-break-inside: avoid;
             }
             .firma-col {
@@ -2935,12 +3004,11 @@ export class PdfServicio {
           <table class="tabla-datos">
             <thead>
               <tr>
-                <th style="width: 36px;">NRO.</th>
-                <th style="width: 96px;">FECHA</th>
-                <th style="width: 112px;">TIPO / ACTIVIDAD</th>
-                <th style="width: 88px;">HORA INGRESO</th>
-                <th style="width: 88px;">HORA SALIDA</th>
-                <th style="width: 88px;">TOTAL HORAS</th>
+                <th style="width: 48px;">NRO.</th>
+                <th style="width: 120px;">FECHA</th>
+                <th style="width: 112px;">HORA INGRESO</th>
+                <th style="width: 112px;">HORA SALIDA</th>
+                <th style="width: 112px;">TOTAL HORAS</th>
               </tr>
             </thead>
             <tbody>
@@ -2948,7 +3016,7 @@ export class PdfServicio {
             </tbody>
             <tfoot>
               <tr class="tabla-totales">
-                <td colspan="5" style="text-align: right; padding: 7px 10px; font-size: 9.5px; color: #035683;">
+                <td colspan="4" style="text-align: right; padding: 7px 10px; font-size: 9.5px; color: #035683;">
                   <strong>TOTAL HORAS ACUMULADAS</strong>
                 </td>
                 <td style="text-align: center; font-family: monospace; font-size: 11px; font-weight: 900; color: #035683; padding: 7px 5px;">
@@ -2960,13 +3028,7 @@ export class PdfServicio {
 
           <div class="desglose-actividades">
             <div class="desglose-item">
-              <span style="color: #64748B;">Prácticas:</span> <strong>${datos.horas_practicas.includes(':') ? datos.horas_practicas : formatearHorasDecimalAHhmmss(Number(datos.horas_practicas))}</strong>
-            </div>
-            <div class="desglose-item">
-              <span style="color: #64748B;">Escuela de Líderes:</span> <strong>${datos.horas_lideres.includes(':') ? datos.horas_lideres : formatearHorasDecimalAHhmmss(Number(datos.horas_lideres))}</strong>
-            </div>
-            <div class="desglose-item">
-              <span style="color: #64748B;">Acciones de Servicio:</span> <strong>${datos.horas_servicio.includes(':') ? datos.horas_servicio : formatearHorasDecimalAHhmmss(Number(datos.horas_servicio))}</strong>
+              <span style="color: #64748B;">Total Horas de Prácticas:</span> <strong>${horas_practicas_hms}</strong>
             </div>
             <div class="desglose-item">
               <span style="color: #64748B;">Meta Mensual:</span> <strong>${meta_horas_hms} (${datos.pct_avance}%)</strong>
@@ -2980,12 +3042,12 @@ export class PdfServicio {
             </div>
             <div class="firma-col">
               <div class="firma-linea">${datos.supervisor_nombre}</div>
-              <div class="firma-cargo">Responsable Asignado</div>
+              <div class="firma-cargo">Firma y Sello del Mentor</div>
             </div>
           </div>
 
           <div class="footer-nota">
-            Informe Mensual de Asistencia BUMAN-D · Horas calculadas al segundo desde Hora Ingreso y Hora Salida · Emisión: ${fecha_actual.toLocaleDateString('es-BO')} ${fecha_actual.toLocaleTimeString('es-BO', { hour: '2-digit', minute: '2-digit' })}.
+            Informe Mensual de Asistencia BUMAN-D · Horas de prácticas calculadas al segundo desde Hora Ingreso y Hora Salida · Emisión: ${fecha_emision_bo}.
           </div>
         </body>
       </html>
@@ -2999,6 +3061,7 @@ export class PdfServicio {
     const fecha_actual = new Date();
     const fecha_refrigerio = refrigerio.fecha ? new Date(refrigerio.fecha) : new Date();
     const fecha_formato = fecha_refrigerio.toLocaleDateString('es-BO', {
+      timeZone: ZONA_HORARIA_BOLIVIA,
       weekday: 'long',
       year: 'numeric',
       month: 'long',
@@ -3027,7 +3090,7 @@ export class PdfServicio {
 
     const receptor_nombre = refrigerio.becario_receptor_devolucion_nombre || 'Pendiente de Designación';
     const fecha_entrega_dev = refrigerio.fecha_entrega_devolucion
-      ? new Date(refrigerio.fecha_entrega_devolucion).toLocaleString('es-BO')
+      ? formatearFechaHoraBolivia(new Date(refrigerio.fecha_entrega_devolucion))
       : 'Pendiente de Desembolso';
 
     const ingredientes = Array.isArray(refrigerio.detalle_ingredientes) && refrigerio.detalle_ingredientes.length > 0
@@ -3200,8 +3263,9 @@ export class PdfServicio {
             .firmas-grid {
               display: table;
               width: 100%;
-              margin-top: 24px;
+              margin-top: 48px;
               table-layout: fixed;
+              page-break-inside: avoid;
             }
             .firma-item {
               display: table-cell;
@@ -3234,7 +3298,7 @@ export class PdfServicio {
             <tr>
               <td>
                 <div class="header-title">FORMULARIO PARA CONTABILIDAD Y RSD · REFRIGERIOS BUMAND</div>
-                <div class="header-subtitle">Fundación Diaconía FRIF-IFD · Planilla Oficial de Rendición de Refrigerios y Solicitud de Devolución (100%)</div>
+                <div class="header-subtitle">Diaconía FRIF-IFD · Planilla Oficial de Rendición de Refrigerios y Solicitud de Devolución (100%)</div>
               </td>
               <td style="text-align: right;">
                 <span class="badge-codigo">${codigo_formulario}</span>
@@ -3352,7 +3416,7 @@ export class PdfServicio {
           </div>
 
           <div class="footer-nota">
-            Reporte oficial generado por el Sistema BUMAND (v2.0) · Fundación Diaconía FRIF-IFD · Certificación de Rendición y Reembolso · Fecha de emisión: ${fecha_actual.toLocaleDateString('es-BO')} ${fecha_actual.toLocaleTimeString('es-BO')}.
+            Reporte oficial generado por el Sistema BUMAND (v2.0) · Diaconía FRIF-IFD · Certificación de Rendición y Reembolso · Fecha de emisión: ${formatearFechaHoraBolivia(fecha_actual)}.
           </div>
         </body>
       </html>
@@ -3475,7 +3539,7 @@ export class PdfServicio {
             <tr>
               <td>
                 <div class="header-title">FORMULARIO PARA CONTABILIDAD Y RSD · REFRIGERIOS BUMAND</div>
-                <div style="font-size: 10px; color: #035683; font-weight: bold;">Fundación Diaconía FRIF-IFD · Consolidado de Refrigerios y Devoluciones al 100%</div>
+                <div style="font-size: 10px; color: #035683; font-weight: bold;">Diaconía FRIF-IFD · Consolidado de Refrigerios y Devoluciones al 100%</div>
               </td>
               <td style="text-align: right;">
                 <span style="background: #007BBE; color: #FFFFFF; font-size: 9px; font-weight: bold; padding: 4px 8px; border-radius: 4px;">
@@ -3541,7 +3605,7 @@ export class PdfServicio {
           </table>
 
           <div class="footer-nota">
-            Formulario Institucional extraído para Contabilidad y RSD · Sistema BUMAND · Emisión: ${fecha_actual.toLocaleDateString('es-BO')} ${fecha_actual.toLocaleTimeString('es-BO')}.
+            Formulario Institucional extraído para Contabilidad y RSD · Sistema BUMAND · Emisión: ${formatearFechaHoraBolivia(fecha_actual)}.
           </div>
         </body>
       </html>
@@ -3637,7 +3701,7 @@ export class PdfServicio {
             .metric-table td { padding: 8px 10px; border-bottom: 1px solid #F1F5F9; }
             .metric-lbl { font-weight: 600; color: #475569; width: 60%; }
             .metric-val { font-weight: 900; font-family: monospace; font-size: 13px; color: #007BBE; text-align: right; }
-            .firmas-grid { display: table; width: 100%; margin-top: 35px; }
+            .firmas-grid { display: table; width: 100%; margin-top: 48px; page-break-inside: avoid; }
             .firma-col { display: table-cell; width: 33.33%; text-align: center; padding: 0 10px; }
             .firma-linea { border-top: 1px solid #475569; padding-top: 4px; font-weight: bold; font-size: 8.5px; }
             .footer-nota { font-size: 7.5px; color: #94A3B8; text-align: right; margin-top: 20px; border-top: 1px solid #E2E8F0; padding-top: 4px; }
@@ -3648,7 +3712,7 @@ export class PdfServicio {
             <tr>
               <td>
                 <div class="header-title">FORMULARIO PARA CONTABILIDAD Y RSD - LIQUIDACIÓN DE PASAJES</div>
-                <div style="font-size: 11px; color: #035683; font-weight: 600;">Fundación Diaconía FRIF-IFD · Programa BUMAND · Consolidado para Contabilidad y RSD · ${subtitulo_multas}</div>
+                <div style="font-size: 11px; color: #035683; font-weight: 600;">Diaconía FRIF-IFD · Programa BUMAND · Consolidado para Contabilidad y RSD · ${subtitulo_multas}</div>
               </td>
               <td style="text-align: right;">
                 <span class="auditoria-badge">${codigo_auditoria}</span>
@@ -3658,7 +3722,7 @@ export class PdfServicio {
 
           <div class="rango-banner">
             <strong>INTERVALO DE CONTABILIDAD Y RSD:</strong> ${rango_texto.toUpperCase()} &nbsp;|&nbsp;
-            <strong>FECHA Y HORA DE EXTRACCIÓN:</strong> ${fecha_actual.toLocaleDateString('es-BO')} ${fecha_actual.toLocaleTimeString('es-BO')}
+            <strong>FECHA Y HORA DE EXTRACCIÓN:</strong> ${formatearFechaHoraBolivia(fecha_actual)}
           </div>
 
           <div class="card-resumen">
@@ -3722,12 +3786,12 @@ export class PdfServicio {
             </div>
             <div class="firma-col">
               <div class="firma-linea">Dirección y Finanzas (Contabilidad y RSD)</div>
-              <div style="font-size: 7.5px; color: #64748B;">Fundación Diaconía FRIF - IFD</div>
+              <div style="font-size: 7.5px; color: #64748B;">Diaconía FRIF-IFD</div>
             </div>
           </div>
 
           <div class="footer-nota">
-            Formulario Oficial para Contabilidad y RSD emitido mediante Puppeteer por el Sistema BUMAND (v2.0) · Rango: ${rango_texto}.
+            Formulario Oficial para Contabilidad y RSD emitido por el Sistema BUMAND (v2.0) · Rango: ${rango_texto}.
           </div>
         </body>
       </html>
@@ -4128,7 +4192,7 @@ export class PdfServicio {
             .txt-vuelta { color: #92400E; }
             .txt-warn { color: #B45309; }
             .txt-ok { color: #065F46; }
-            .firmas-row { width: 100%; display: table; table-layout: fixed; margin-top: 18px; }
+            .firmas-row { width: 100%; display: table; table-layout: fixed; margin-top: 48px; page-break-inside: avoid; }
             .firma-col { display: table-cell; text-align: center; padding: 0 15px; }
             .firma-linea { border-top: 1px solid #475569; padding-top: 4px; font-weight: bold; font-size: 8px; color: #1E293B; }
             .footer-nota { font-size: 7.5px; color: #94A3B8; text-align: right; margin-top: 10px; border-top: 1px solid #E2E8F0; padding-top: 4px; }
@@ -4139,7 +4203,7 @@ export class PdfServicio {
             <tr>
               <td>
                 <div class="header-title">FORMULARIO PARA CONTABILIDAD Y RSD - LIQUIDACIÓN DE PASAJES</div>
-                <div class="header-subtitle">Fundación Diaconía FRIF-IFD · Programa BUMAND · Consolidado de Recorridos (80%) · ${subtitulo_multas}</div>
+                <div class="header-subtitle">Diaconía FRIF-IFD · Programa BUMAND · Consolidado de Recorridos (80%) · ${subtitulo_multas}</div>
               </td>
               <td style="text-align: right;">
                 <span style="background: #007BBE; color: #FFFFFF; font-size: 8.5px; font-weight: bold; padding: 4px 8px; font-family: monospace;">
@@ -4156,7 +4220,7 @@ export class PdfServicio {
                 <span class="meta-label">Estudiantes Evaluados:</span> <span class="meta-val">${becarios_unicos} becarios</span>
               </td>
               <td class="tr">
-                <span class="meta-label">Fecha y Hora de Emisión:</span> <span class="meta-val">${fecha_actual.toLocaleDateString('es-BO')} ${fecha_actual.toLocaleTimeString('es-BO')}</span>
+                <span class="meta-label">Fecha y Hora de Emisión:</span> <span class="meta-val">${formatearFechaHoraBolivia(fecha_actual)}</span>
               </td>
             </tr>
           </table>
@@ -4208,12 +4272,12 @@ export class PdfServicio {
             </div>
             <div class="firma-col">
               <div class="firma-linea">Dirección y Finanzas (Contabilidad y RSD)</div>
-              <div style="font-size: 7.5px; color: #64748B;">Fundación Diaconía FRIF - IFD</div>
+              <div style="font-size: 7.5px; color: #64748B;">Diaconía FRIF-IFD</div>
             </div>
           </div>
 
           <div class="footer-nota">
-            Expediente oficial consolidado generado por Puppeteer · Sistema BUMAND (v2.0) · Verificación de liquidación de transporte La Paz - El Alto.
+            Expediente oficial consolidado generado por el Sistema BUMAND (v2.0) · Verificación de liquidación de transporte La Paz - El Alto.
           </div>
         </body>
       </html>
@@ -4351,7 +4415,7 @@ export class PdfServicio {
             .badge-aprobado { background: #D1FAE5; color: #065F46; }
             .badge-pendiente { background: #FEF3C7; color: #92400E; }
             .badge-rechazado { background: #FEE2E2; color: #991B1B; }
-            .firmas-row { width: 100%; display: table; table-layout: fixed; margin-top: 20px; }
+            .firmas-row { width: 100%; display: table; table-layout: fixed; margin-top: 48px; page-break-inside: avoid; }
             .firma-col { display: table-cell; text-align: center; padding: 0 15px; }
             .firma-linea { border-top: 1px solid #475569; padding-top: 4px; font-weight: bold; font-size: 8px; color: #1E293B; }
             .footer-nota { font-size: 7.5px; color: #94A3B8; text-align: right; margin-top: 10px; border-top: 1px solid #E2E8F0; padding-top: 4px; }
@@ -4361,7 +4425,7 @@ export class PdfServicio {
           <table class="header-table">
             <tr>
               <td>
-                <div class="header-title">Fundación Diaconía FRIF-IFD · Programa BUMAND</div>
+                <div class="header-title">Diaconía FRIF-IFD · Programa BUMAND</div>
                 <div class="header-subtitle">Consolidado General de Permisos, Justificaciones y Resoluciones</div>
               </td>
               <td style="text-align: right;">
@@ -4378,7 +4442,7 @@ export class PdfServicio {
               <span class="meta-label">Total Solicitudes:</span> <span class="meta-val">${total_solicitudes} expedientes</span>
             </div>
             <div>
-              <span class="meta-label">Fecha y Hora de Emisión:</span> <span class="meta-val">${fecha_actual.toLocaleDateString('es-BO')} ${fecha_actual.toLocaleTimeString('es-BO')}</span>
+              <span class="meta-label">Fecha y Hora de Emisión:</span> <span class="meta-val">${formatearFechaHoraBolivia(fecha_actual)}</span>
             </div>
           </div>
 
@@ -4435,12 +4499,12 @@ export class PdfServicio {
             </div>
             <div class="firma-col">
               <div class="firma-linea">Dirección Ejecutiva</div>
-              <div style="font-size: 7.5px; color: #64748B;">Fundación Diaconía FRIF - IFD</div>
+              <div style="font-size: 7.5px; color: #64748B;">Diaconía FRIF-IFD</div>
             </div>
           </div>
 
           <div class="footer-nota">
-            Expediente oficial consolidado generado por Puppeteer · Sistema BUMAND (v2.0) · Verificación de justificaciones y condonación de sanciones.
+            Expediente oficial consolidado generado por el Sistema BUMAND (v2.0) · Verificación de justificaciones y condonación de sanciones.
           </div>
         </body>
       </html>
@@ -4603,7 +4667,7 @@ export class PdfServicio {
             .badge { display: inline-block; padding: 2px 5px; border-radius: 4px; font-size: 7.5px; font-weight: bold; }
             .badge-alerta { background: #FEF3C7; color: #92400E; }
             .badge-exito { background: #D1FAE5; color: #065F46; }
-            .firmas-row { width: 100%; display: table; table-layout: fixed; margin-top: 20px; }
+            .firmas-row { width: 100%; display: table; table-layout: fixed; margin-top: 48px; page-break-inside: avoid; }
             .firma-col { display: table-cell; text-align: center; padding: 0 15px; }
             .firma-linea { border-top: 1px solid #475569; padding-top: 4px; font-weight: bold; font-size: 8px; color: #1E293B; }
             .footer-nota { font-size: 7.5px; color: #94A3B8; text-align: right; margin-top: 10px; border-top: 1px solid #E2E8F0; padding-top: 4px; }
@@ -4613,7 +4677,7 @@ export class PdfServicio {
           <table class="header-table">
             <tr>
               <td>
-                <div class="header-title">Fundación Diaconía FRIF-IFD · Programa BUMAND</div>
+                <div class="header-title">Diaconía FRIF-IFD · Programa BUMAND</div>
                 <div class="header-subtitle">Consolidado General de Control de Asistencia y Puntualidad</div>
               </td>
               <td style="text-align: right;">
@@ -4630,7 +4694,7 @@ export class PdfServicio {
               <span class="meta-label">Puntualidad Global:</span> <span class="meta-val">${pct_puntualidad}%</span>
             </div>
             <div>
-              <span class="meta-label">Fecha y Hora de Emisión:</span> <span class="meta-val">${fecha_actual.toLocaleDateString('es-BO')} ${fecha_actual.toLocaleTimeString('es-BO')}</span>
+              <span class="meta-label">Fecha y Hora de Emisión:</span> <span class="meta-val">${formatearFechaHoraBolivia(fecha_actual)}</span>
             </div>
           </div>
 
@@ -4698,7 +4762,7 @@ export class PdfServicio {
           </div>
 
           <div class="footer-nota">
-            Expediente oficial consolidado generado por Puppeteer · Sistema BUMAND (v2.0) · Verificación de geocercas y marcaciones.
+            Expediente oficial consolidado generado por el Sistema BUMAND (v2.0) · Verificación de geocercas y marcaciones.
           </div>
         </body>
       </html>
@@ -5599,7 +5663,8 @@ export class PdfServicio {
               width: 100%;
               display: table;
               table-layout: fixed;
-              margin-top: 32px;
+              margin-top: 48px;
+              page-break-inside: avoid;
             }
             .firma-bloque {
               display: table-cell;
@@ -6312,7 +6377,7 @@ export class PdfServicio {
             .badge-error { background: #FEE2E2; color: #991B1B; }
             .badge-info { background: #DBEAFE; color: #1E40AF; }
             .badge-neutro { background: #F1F5F9; color: #475569; }
-            .firmas-row { width: 100%; display: table; table-layout: fixed; margin-top: 22px; page-break-inside: avoid; }
+            .firmas-row { width: 100%; display: table; table-layout: fixed; margin-top: 48px; page-break-inside: avoid; }
             .firma-col { display: table-cell; text-align: center; padding: 0 15px; }
             .firma-linea { border-top: 1px solid #475569; padding-top: 4px; font-weight: bold; font-size: 8px; color: #1E293B; }
             .footer-nota { font-size: 7.5px; color: #94A3B8; text-align: right; margin-top: 10px; border-top: 1px solid #E2E8F0; padding-top: 4px; }
@@ -6323,7 +6388,7 @@ export class PdfServicio {
             <tr>
               <td>
                 <div class="header-title">ASISTENCIA DE ESCUELA DE LÍDERES · ENLAZADO CON MULTAS Y PERMISOS</div>
-                <div class="header-subtitle">Fundación Diaconía FRIF-IFD · Programa BUMAND · Nómina Completa de Becarios (Hora Oficial de Entrada: 14:30)</div>
+                <div class="header-subtitle">Diaconía FRIF-IFD · Programa BUMAND · Nómina Completa de Becarios (Hora Oficial de Entrada: 14:30)</div>
               </td>
               <td style="text-align: right;">
                 <span style="background: #035683; color: #FFB600; font-size: 8.5px; font-weight: bold; padding: 4px 8px; border-radius: 4px; font-family: monospace;">
@@ -6340,7 +6405,7 @@ export class PdfServicio {
               <span class="meta-label">Becarios en Nómina:</span> <span class="meta-val">${total_becarios}</span>
             </div>
             <div>
-              <span class="meta-label">Emisión:</span> <span class="meta-val">${fecha_actual.toLocaleDateString('es-BO')} ${fecha_actual.toLocaleTimeString('es-BO')}</span>
+              <span class="meta-label">Emisión:</span> <span class="meta-val">${formatearFechaHoraBolivia(fecha_actual)}</span>
             </div>
           </div>
 

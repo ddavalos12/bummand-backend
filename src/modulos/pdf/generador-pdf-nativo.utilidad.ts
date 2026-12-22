@@ -1,5 +1,46 @@
 import { PDFDocument, PDFFont, PDFPage, rgb, StandardFonts } from 'pdf-lib';
 import type { OpcionesGeneracionPdf } from './navegador-pdf.servicio';
+import { ZONA_HORARIA_BOLIVIA } from '../../utilidades/fecha-bolivia.utilidad';
+
+function esTipoPracticasNativo(tipo?: string | null): boolean {
+  if (!tipo || !String(tipo).trim()) return true;
+  const norm = String(tipo)
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[_-]+/g, ' ')
+    .replace(/\s+/g, ' ');
+  return norm === 'practicas' || norm === 'practica';
+}
+
+function formatearActividadPasajeNativo(tipo?: string | null): string {
+  const limpio = String(tipo ?? '').trim();
+  if (!limpio) return 'PRÁCTICAS';
+  const norm = limpio
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[_-]+/g, ' ')
+    .replace(/\s+/g, ' ');
+  if (norm === 'practicas' || norm === 'practica') return 'PRÁCTICAS';
+  if (norm === 'acciones servicio' || norm === 'acciones de servicio') {
+    return 'ACCIONES DE SERVICIO';
+  }
+  if (norm === 'escuela lideres' || norm === 'escuela de lideres') {
+    return 'ESCUELA DE LÍDERES';
+  }
+  return limpio.replace(/_/g, ' ').toUpperCase();
+}
+
+function formatearFechaBoliviaNativo(fecha: Date = new Date()): string {
+  return fecha.toLocaleDateString('es-BO', {
+    timeZone: ZONA_HORARIA_BOLIVIA,
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+  });
+}
 
 const COLOR_AZUL_OSCURO = rgb(3 / 255, 86 / 255, 131 / 255);
 const COLOR_AZUL_PRIMARIO = rgb(0, 123 / 255, 190 / 255);
@@ -65,8 +106,10 @@ export interface DatosPdfAsistenciaMensual {
   items: ItemAsistenciaMensualPdf[];
   horas_totales_hms: string;
   horas_practicas: string;
-  horas_lideres: string;
-  horas_servicio: string;
+  horas_lideres?: string;
+  horas_servicio?: string;
+  meta_horas_hms?: string;
+  pct_avance?: number;
 }
 
 export interface ItemExpedientePasajesPdf {
@@ -280,7 +323,7 @@ function dibujarMembretePagina(
     color: COLOR_AMARILLO,
   });
 
-  pagina.drawText('FUNDACION DIACONIA FRIF-IFD', {
+  pagina.drawText('DIACONIA FRIF-IFD', {
     x: margen_x,
     y: height - 24,
     size: 11,
@@ -835,12 +878,11 @@ export async function generarPdfAsistenciaMensualNativo(
   y -= caja_alto + 14;
 
   const columnas: Array<{ titulo: string; ancho: number }> = [
-    { titulo: 'NRO.', ancho: 34 },
-    { titulo: 'FECHA', ancho: 82 },
-    { titulo: 'ACTIVIDAD', ancho: 131 },
-    { titulo: 'HORA INGRESO', ancho: 92 },
-    { titulo: 'HORA SALIDA', ancho: 92 },
-    { titulo: 'TOTAL HORAS', ancho: 92 },
+    { titulo: 'NRO.', ancho: 46 },
+    { titulo: 'FECHA', ancho: 120 },
+    { titulo: 'HORA INGRESO', ancho: 119 },
+    { titulo: 'HORA SALIDA', ancho: 119 },
+    { titulo: 'TOTAL HORAS', ancho: 119 },
   ];
 
   const dibujarEncabezadoTabla = (): void => {
@@ -868,14 +910,18 @@ export async function generarPdfAsistenciaMensualNativo(
 
   dibujarEncabezadoTabla();
 
+  const items_practicas = (datos.items || [])
+    .filter((it) => esTipoPracticasNativo(it.tipo))
+    .map((it, idx) => ({ ...it, numero: idx + 1 }));
+
   const filas =
-    datos.items.length > 0
-      ? datos.items
+    items_practicas.length > 0
+      ? items_practicas
       : [
           {
             numero: 0,
             fecha: '-',
-            tipo: 'Sin marcaciones en el periodo',
+            tipo: 'Practicas',
             hora_ingreso: '-',
             hora_salida: '-',
             horas_hms: '00:00:00',
@@ -884,7 +930,7 @@ export async function generarPdfAsistenciaMensualNativo(
 
   for (let i = 0; i < filas.length; i++) {
     const fila = filas[i];
-    if (y - 20 < 95) {
+    if (y - 20 < 110) {
       pagina = doc.addPage([ancho_pagina, alto_pagina]);
       y = dibujarMembretePagina(
         pagina,
@@ -910,7 +956,7 @@ export async function generarPdfAsistenciaMensualNativo(
 
     const salida_mostrada =
       !fila.hora_salida || fila.hora_salida === '—' || fila.hora_salida === '-'
-        ? fila.numero > 0 && fila.tipo !== 'Escuela de Líderes'
+        ? fila.numero > 0
           ? 'Sin salida'
           : '-'
         : fila.hora_salida;
@@ -918,7 +964,6 @@ export async function generarPdfAsistenciaMensualNativo(
     const valores = [
       fila.numero > 0 ? String(fila.numero) : '-',
       fila.fecha,
-      fila.tipo,
       fila.hora_ingreso || '-',
       salida_mostrada,
       fila.horas_hms || '00:00:00',
@@ -928,14 +973,14 @@ export async function generarPdfAsistenciaMensualNativo(
     for (let c = 0; c < columnas.length; c++) {
       const col = columnas[c];
       const txt = sanitizarWinAnsi(valores[c]).slice(0, 26);
-      const fuente_celda = c === 5 ? fuente_negrita : fuente_regular;
+      const fuente_celda = c === 4 ? fuente_negrita : fuente_regular;
       const w_txt = fuente_celda.widthOfTextAtSize(txt, 8);
       pagina.drawText(txt, {
         x: x_col + Math.max(4, (col.ancho - w_txt) / 2),
         y: y - 12,
         size: 8,
         font: fuente_celda,
-        color: c === 5 ? COLOR_AZUL_OSCURO : COLOR_TEXTO,
+        color: c === 4 ? COLOR_AZUL_OSCURO : COLOR_TEXTO,
       });
       x_col += col.ancho;
     }
@@ -943,7 +988,7 @@ export async function generarPdfAsistenciaMensualNativo(
     y -= alto_fila;
   }
 
-  if (y - 95 < 40) {
+  if (y - 125 < 40) {
     pagina = doc.addPage([ancho_pagina, alto_pagina]);
     y = alto_pagina - 60;
   }
@@ -957,17 +1002,17 @@ export async function generarPdfAsistenciaMensualNativo(
     borderColor: COLOR_AZUL_OSCURO,
     borderWidth: 0.8,
   });
-  pagina.drawText('TOTAL HORAS ACUMULADAS:', {
-    x: margen_x + 280,
+  pagina.drawText('TOTAL HORAS DE PRACTICAS:', {
+    x: margen_x + 250,
     y: y - 15,
     size: 8.8,
     font: fuente_negrita,
     color: COLOR_AZUL_OSCURO,
   });
-  const txt_total = sanitizarWinAnsi(datos.horas_totales_hms);
+  const txt_total = sanitizarWinAnsi(datos.horas_practicas || datos.horas_totales_hms);
   const w_tot = fuente_negrita.widthOfTextAtSize(txt_total, 10);
   pagina.drawText(txt_total, {
-    x: margen_x + ancho_contenido - 46 - w_tot / 2,
+    x: margen_x + ancho_contenido - 59 - w_tot / 2,
     y: y - 15.5,
     size: 10,
     font: fuente_negrita,
@@ -975,20 +1020,22 @@ export async function generarPdfAsistenciaMensualNativo(
   });
   y -= 36;
 
+  const meta_hms = datos.meta_horas_hms || '36:00:00';
+  const pct_avance = datos.pct_avance ?? 0;
   pagina.drawText(
     sanitizarWinAnsi(
-      `Desglose: Practicas ${datos.horas_practicas}  |  Escuela de Lideres ${datos.horas_lideres}  |  Acciones de Servicio ${datos.horas_servicio}`,
+      `Total Horas de Practicas: ${txt_total}   |   Meta Mensual: ${meta_hms} (${pct_avance}%)`,
     ),
     {
       x: margen_x,
       y,
-      size: 7.6,
-      font: fuente_regular,
-      color: COLOR_GRIS,
+      size: 8,
+      font: fuente_negrita,
+      color: COLOR_AZUL_OSCURO,
     },
   );
 
-  const y_firma = Math.max(72, y - 58);
+  const y_firma = Math.max(66, y - 66);
   const ancho_linea = 190;
   const x_izq = margen_x + 30;
   const x_der = ancho_pagina - margen_x - 30 - ancho_linea;
@@ -1024,7 +1071,7 @@ export async function generarPdfAsistenciaMensualNativo(
     thickness: 0.9,
     color: COLOR_TEXTO,
   });
-  const nom_sup = sanitizarWinAnsi(datos.supervisor_nombre);
+  const nom_sup = sanitizarWinAnsi(datos.supervisor_nombre || 'Mentor Asignado');
   const w_sup = fuente_negrita.widthOfTextAtSize(nom_sup, 8);
   pagina.drawText(nom_sup, {
     x: x_der + Math.max(0, (ancho_linea - w_sup) / 2),
@@ -1033,7 +1080,7 @@ export async function generarPdfAsistenciaMensualNativo(
     font: fuente_negrita,
     color: COLOR_TEXTO,
   });
-  const lbl_sup = 'Responsable Asignado';
+  const lbl_sup = 'Firma y Sello del Mentor';
   const w_ls = fuente_regular.widthOfTextAtSize(lbl_sup, 7.6);
   pagina.drawText(lbl_sup, {
     x: x_der + (ancho_linea - w_ls) / 2,
@@ -1046,7 +1093,7 @@ export async function generarPdfAsistenciaMensualNativo(
   agregarPieNumeracion(
     doc,
     fuente_regular,
-    'Informe Mensual de Asistencia BUMAN-D - Fundacion Diaconia FRIF-IFD',
+    'Informe Mensual de Asistencia BUMAN-D - Diaconia FRIF-IFD',
   );
 
   return Buffer.from(await doc.save());
@@ -1068,9 +1115,9 @@ export async function generarPdfExpedientePasajesNativo(
     pagina,
     fuente_regular,
     fuente_negrita,
-    'FORMULARIO PARA CONTABILIDAD Y RSD - EXPEDIENTE DE PASAJES',
-    `Liquidacion mensual del 80% de pasajes sin descuento de multas | Periodo: ${datos.mes_nombre}`,
-    `Emision: ${datos.fecha_emision}`,
+    'FORMULARIO PARA CONTABILIDAD Y RSD - PROGRAMA BUMAND',
+    `Diaconia FRIF-IFD - Expediente Mensual de Recorridos y Liquidacion de Pasajes (80%) | Periodo: ${datos.mes_nombre}`,
+    `Fecha de emision: ${datos.fecha_emision}`,
   );
 
   pagina.drawRectangle({
@@ -1198,14 +1245,21 @@ export async function generarPdfExpedientePasajesNativo(
       });
 
       const subsidio_fila = Math.round(Math.round(it.tarifa * 100) * 80 / 100) / 100;
-      const ruta_texto = `${it.origen} -> ${it.destino}`;
+      const tramo_mayus =
+        String(it.tramo || '').trim().toUpperCase() === 'VUELTA' ? 'VUELTA' : 'IDA';
+      const origen_mayus = String(it.origen || '').trim().toUpperCase();
+      const destino_mayus = String(it.destino || '').trim().toUpperCase();
+      const calles_mayus = String(it.calles_declaradas || '').trim().toUpperCase();
+      const ruta_texto = calles_mayus
+        ? `${origen_mayus} -> ${calles_mayus} -> ${destino_mayus}`
+        : `${origen_mayus} -> ${destino_mayus}`;
       const celdas = [
         String(it.numero),
         it.fecha,
-        it.tramo,
-        it.medio_transporte,
+        tramo_mayus,
+        String(it.medio_transporte || '').trim().toUpperCase(),
         ruta_texto,
-        it.tipo_actividad,
+        formatearActividadPasajeNativo(it.tipo_actividad),
         `Bs ${it.tarifa.toFixed(2)}`,
         `Bs ${subsidio_fila.toFixed(2)}`,
       ];
@@ -1228,7 +1282,7 @@ export async function generarPdfExpedientePasajesNativo(
     }
   }
 
-  if (y - 95 < 35) {
+  if (y - 125 < 35) {
     pagina = doc.addPage([ancho_pagina, alto_pagina]);
     y = alto_pagina - 60;
   }
@@ -1243,7 +1297,7 @@ export async function generarPdfExpedientePasajesNativo(
   });
   pagina.drawText(
     sanitizarWinAnsi(
-      `TOTAL (100%): Bs ${datos.total_bruto.toFixed(2)} (${datos.total_tramos} Tramos)   |   80% RECONOCIDO: Bs ${datos.total_devolucion.toFixed(2)}   |   LIQUIDO PAGABLE (NETO RSD): Bs ${datos.total_devolucion.toFixed(2)}`,
+      `TOTAL GASTO DECLARADO: Bs ${datos.total_bruto.toFixed(2)} (${datos.total_tramos} TRAMOS)   |   MONTO REEMBOLSO OFICIAL BUMAND (80%): Bs ${datos.total_devolucion.toFixed(2)}`,
     ),
     {
       x: margen_x + 12,
@@ -1254,7 +1308,7 @@ export async function generarPdfExpedientePasajesNativo(
     },
   );
 
-  const y_firma = Math.max(60, y - 78);
+  const y_firma = Math.max(58, y - 88);
   const ancho_linea = 220;
   const x_izq = margen_x + 60;
   const x_der = ancho_pagina - margen_x - 60 - ancho_linea;
@@ -1265,17 +1319,21 @@ export async function generarPdfExpedientePasajesNativo(
     thickness: 0.9,
     color: COLOR_TEXTO,
   });
-  pagina.drawText(sanitizarWinAnsi(datos.supervisor_nombre), {
-    x: x_izq + 10,
+  const nom_est_pasaje = sanitizarWinAnsi(datos.nombre_estudiante);
+  const w_est_pasaje = fuente_negrita.widthOfTextAtSize(nom_est_pasaje, 8.2);
+  pagina.drawText(nom_est_pasaje, {
+    x: x_izq + Math.max(0, (ancho_linea - w_est_pasaje) / 2),
     y: y_firma - 12,
     size: 8.2,
     font: fuente_negrita,
     color: COLOR_TEXTO,
   });
-  pagina.drawText('MENTOR ASIGNADO BUMAND', {
-    x: x_izq + 10,
+  const lbl_est_pasaje = 'Firma del Estudiante';
+  const w_le_pasaje = fuente_regular.widthOfTextAtSize(lbl_est_pasaje, 7.6);
+  pagina.drawText(lbl_est_pasaje, {
+    x: x_izq + (ancho_linea - w_le_pasaje) / 2,
     y: y_firma - 23,
-    size: 7.4,
+    size: 7.6,
     font: fuente_regular,
     color: COLOR_GRIS,
   });
@@ -1286,17 +1344,21 @@ export async function generarPdfExpedientePasajesNativo(
     thickness: 0.9,
     color: COLOR_TEXTO,
   });
-  pagina.drawText('Directiva Diaconia FRIF-IFD', {
-    x: x_der + 10,
+  const nom_mentor_pasaje = sanitizarWinAnsi(datos.supervisor_nombre || 'Mentor Asignado');
+  const w_mentor_pasaje = fuente_negrita.widthOfTextAtSize(nom_mentor_pasaje, 8.2);
+  pagina.drawText(nom_mentor_pasaje, {
+    x: x_der + Math.max(0, (ancho_linea - w_mentor_pasaje) / 2),
     y: y_firma - 12,
     size: 8.2,
     font: fuente_negrita,
     color: COLOR_TEXTO,
   });
-  pagina.drawText('CONFORMIDAD INSTITUCIONAL', {
-    x: x_der + 10,
+  const lbl_mentor_pasaje = 'Firma y Sello del Mentor';
+  const w_lm_pasaje = fuente_regular.widthOfTextAtSize(lbl_mentor_pasaje, 7.6);
+  pagina.drawText(lbl_mentor_pasaje, {
+    x: x_der + (ancho_linea - w_lm_pasaje) / 2,
     y: y_firma - 23,
-    size: 7.4,
+    size: 7.6,
     font: fuente_regular,
     color: COLOR_GRIS,
   });
@@ -1304,7 +1366,7 @@ export async function generarPdfExpedientePasajesNativo(
   agregarPieNumeracion(
     doc,
     fuente_regular,
-    'Formulario para Contabilidad y RSD - Expediente de Pasajes BUMAN-D',
+    `Expediente oficial generado por el Sistema BUMAND - Fecha: ${datos.fecha_emision}`,
   );
 
   return Buffer.from(await doc.save());
@@ -1442,7 +1504,7 @@ export async function generarPdfDonacionTransporteNativo(
     y -= alto_fila;
   }
 
-  if (y - 105 < 34) {
+  if (y - 115 < 34) {
     pagina = doc.addPage([ancho_pagina, alto_pagina]);
     y = alto_pagina - 60;
   }
@@ -1491,7 +1553,7 @@ export async function generarPdfDonacionTransporteNativo(
     y -= 11;
   }
 
-  const y_firma = Math.max(58, y - 44);
+  const y_firma = Math.max(58, y - 54);
   const ancho_linea = 200;
   const x_izq = margen_x + 24;
   const x_der = ancho_pagina - margen_x - 24 - ancho_linea;
@@ -1533,7 +1595,7 @@ export async function generarPdfDonacionTransporteNativo(
   agregarPieNumeracion(
     doc,
     fuente_regular,
-    'Planilla Oficial Donacion Transporte BUMAN-D - Fundacion Diaconia FRIF-IFD',
+    'Planilla Oficial Donacion Transporte BUMAN-D - Diaconia FRIF-IFD',
   );
 
   return Buffer.from(await doc.save());
@@ -1699,7 +1761,7 @@ export async function generarPdfCorteAsistenciaNativo(
   agregarPieNumeracion(
     doc,
     fuente_regular,
-    'Acta Oficial de Auditoria y Corte de Asistencia BUMAN-D - Fundacion Diaconia FRIF-IFD',
+    'Acta Oficial de Auditoria y Corte de Asistencia BUMAN-D - Diaconia FRIF-IFD',
   );
 
   return Buffer.from(await doc.save());
@@ -1792,6 +1854,7 @@ export async function generarPdfGenericoDesdeHtmlNativo(
     (titulo_match ? sanitizarWinAnsi(titulo_match[1]) : '') ||
     'REPORTE OFICIAL BUMAN-D';
 
+  const fecha_emision_bo = formatearFechaBoliviaNativo();
   let pagina = doc.addPage([ancho_pagina, alto_pagina]);
   let y = dibujarMembretePagina(
     pagina,
@@ -1799,7 +1862,7 @@ export async function generarPdfGenericoDesdeHtmlNativo(
     fuente_negrita,
     primer_titulo,
     'Documento institucional emitido por el Sistema BUMAN-D',
-    new Date().toLocaleDateString('es-BO'),
+    fecha_emision_bo,
   );
 
   let indice_fila = 0;
@@ -1816,7 +1879,7 @@ export async function generarPdfGenericoDesdeHtmlNativo(
           fuente_negrita,
           primer_titulo,
           'Continuacion del documento institucional BUMAN-D',
-          new Date().toLocaleDateString('es-BO'),
+          fecha_emision_bo,
         );
       }
 
@@ -1893,7 +1956,7 @@ export async function generarPdfGenericoDesdeHtmlNativo(
           fuente_negrita,
           primer_titulo,
           'Continuacion del documento institucional BUMAN-D',
-          new Date().toLocaleDateString('es-BO'),
+          fecha_emision_bo,
         );
       }
 
@@ -1915,7 +1978,7 @@ export async function generarPdfGenericoDesdeHtmlNativo(
   agregarPieNumeracion(
     doc,
     fuente_regular,
-    'Sistema Informatico BUMAN-D - Fundacion Diaconia FRIF-IFD',
+    'Sistema Informatico BUMAN-D - Diaconia FRIF-IFD',
   );
 
   return Buffer.from(await doc.save());

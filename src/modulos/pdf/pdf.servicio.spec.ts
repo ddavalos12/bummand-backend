@@ -1074,8 +1074,8 @@ describe('PdfServicio - Planillas Oficiales de Donación (Refrigerio y Transport
       };
 
       const recorridos_daniel = [
-        { id: 101, fecha: '2026-11-24', tramo: 'ida', origen: 'Ceja', destino: 'Oficina Central', tarifa: 5.5, tipo_actividad: 'practicas', medio_transporte: 'Minibús', solicitud: { id: 15, becario_id: 2, periodo: 'Diciembre 2026', estado: EstadoSolicitud.BORRADOR } },
-        { id: 102, fecha: '2026-11-24', tramo: 'vuelta', origen: 'Oficina Central', destino: 'Ceja', tarifa: 5.5, tipo_actividad: 'practicas', medio_transporte: 'Minibús', solicitud: { id: 15, becario_id: 2, periodo: 'Diciembre 2026', estado: EstadoSolicitud.BORRADOR } },
+        { id: 101, fecha: '2026-11-24', tramo: 'ida', origen: 'ceja', destino: 'oficina central', calles_declaradas: 'oficina central ceja montes', tarifa: 5.5, tipo_actividad: 'practicas', medio_transporte: 'Minibús', solicitud: { id: 15, becario_id: 2, periodo: 'Diciembre 2026', estado: EstadoSolicitud.BORRADOR } },
+        { id: 102, fecha: '2026-11-24', tramo: 'vuelta', origen: 'oficina central', destino: 'ceja', calles_declaradas: 'av. montes ceja', tarifa: 5.5, tipo_actividad: 'practicas', medio_transporte: 'Minibús', solicitud: { id: 15, becario_id: 2, periodo: 'Diciembre 2026', estado: EstadoSolicitud.BORRADOR } },
         { id: 103, fecha: '2026-11-26', tramo: 'ida', origen: 'Ceja', destino: 'Oficina Central', tarifa: 5.5, tipo_actividad: 'practicas', medio_transporte: 'Minibús', solicitud: { id: 15, becario_id: 2, periodo: 'Diciembre 2026', estado: EstadoSolicitud.BORRADOR } },
         { id: 104, fecha: '2026-11-26', tramo: 'vuelta', origen: 'Oficina Central', destino: 'Ceja', tarifa: 5.5, tipo_actividad: 'practicas', medio_transporte: 'Minibús', solicitud: { id: 15, becario_id: 2, periodo: 'Diciembre 2026', estado: EstadoSolicitud.BORRADOR } },
         { id: 105, fecha: '2026-12-01', tramo: 'ida', origen: 'Ceja', destino: 'Oficina Central', tarifa: 5.5, tipo_actividad: 'practicas', medio_transporte: 'Minibús', solicitud: { id: 15, becario_id: 2, periodo: 'Diciembre 2026', estado: EstadoSolicitud.BORRADOR } },
@@ -1087,38 +1087,82 @@ describe('PdfServicio - Planillas Oficiales de Donación (Refrigerio y Transport
         { id: 111, fecha: '2026-12-15', tramo: 'ida', origen: 'Rechazado', destino: 'No Contar', tarifa: 50, tipo_actividad: 'practicas', medio_transporte: 'Minibús', solicitud: { id: 16, becario_id: 2, periodo: 'Diciembre 2026', estado: EstadoSolicitud.RECHAZADO } },
       ];
 
-      const servicio_pdf = new PdfServicio(
-        undefined,
-        undefined,
-        undefined,
-        { findOne: jest.fn().mockResolvedValue(becario_daniel) } as never,
-        undefined,
-        { createQueryBuilder: jest.fn().mockReturnValue(crearConstructorConsultaMock(recorridos_daniel)) } as never,
-      );
+      jest.useFakeTimers();
+      jest.setSystemTime(new Date('2026-12-23T02:25:00.000Z')); // 22/12/2026 22:25 en America/La_Paz
+      let res: Awaited<ReturnType<PdfServicio['generarExpedienteRecorridosEstudiantePdf']>>;
+      let html = '';
+      try {
+        const servicio_pdf = new PdfServicio(
+          undefined,
+          undefined,
+          undefined,
+          { findOne: jest.fn().mockResolvedValue(becario_daniel) } as never,
+          undefined,
+          { createQueryBuilder: jest.fn().mockReturnValue(crearConstructorConsultaMock(recorridos_daniel)) } as never,
+        );
 
-      const espia_pdf = jest
-        .spyOn(servicio_pdf, 'generarPdf')
-        .mockResolvedValue(Buffer.from('PDF_EXPEDIENTE_OK'));
+        const espia_pdf = jest
+          .spyOn(servicio_pdf, 'generarPdf')
+          .mockResolvedValue(Buffer.from('PDF_EXPEDIENTE_OK'));
 
-      const res = await servicio_pdf.generarExpedienteRecorridosEstudiantePdf({
-        becario_id: 2,
-        mes: '2026-12',
-      });
+        res = await servicio_pdf.generarExpedienteRecorridosEstudiantePdf({
+          becario_id: 2,
+          mes: '2026-12',
+        });
+        html = espia_pdf.mock.calls[0][0];
+      } finally {
+        jest.useRealTimers();
+      }
 
       expect(res.bufer.toString()).toBe('PDF_EXPEDIENTE_OK');
-      const html = espia_pdf.mock.calls[0][0];
+
+      // Cabecera institucional corregida (Imágenes 3–5)
+      expect(html).toContain('FORMULARIO PARA CONTABILIDAD Y RSD — PROGRAMA BUMAND');
+      expect(html).toContain('Diaconía FRIF-IFD · Expediente Mensual de Recorridos y Liquidación de Pasajes (80%)');
+      expect(html).not.toContain('Fundación Diaconía');
+
+      // Normalización a MAYÚSCULAS en tabla
+      expect(html).toContain('OFICINA CENTRAL CEJA MONTES');
+      expect(html).toContain('<strong>CEJA</strong>');
+      expect(html).toContain('<strong>OFICINA CENTRAL</strong>');
+      expect(html).toContain('>PRÁCTICAS<');
+      expect(html).not.toContain('>practicas<');
+      expect(html).toContain('>IDA<');
+      expect(html).toContain('>VUELTA<');
+
+      // Totales sin "EN CENTAVOS"
       expect(html).toContain('Daniel Davalos Quiñonez');
       expect(html).toContain('Bs 55.00');
       expect(html).toContain('Bs 44.00');
+      expect(html).toContain('MONTO REEMBOLSO OFICIAL BUMAND (80%):');
+      expect(html).not.toContain('EN CENTAVOS');
       expect(html).toContain('2026-11-24');
       expect(html).toContain('2026-12-14');
       expect(html).not.toContain('No Contar');
+      expect(html).not.toContain('NO CONTAR');
+
+      // Declaración jurada sin la segunda oración tachada y sin Directiva Diaconía FRIF-IFD
+      expect(html).not.toContain('corte reglamentario a partir del día 24');
+      expect(html).not.toContain('Convalidación Institucional');
+      expect(html).not.toContain('Directiva Diaconía FRIF-IFD');
+
+      // Fecha de emisión solo fecha en America/La_Paz (22/12/2026, sin hora UTC ni "Puppeteer")
+      expect(html).toContain('<strong>Fecha de emisión:</strong> 22/12/2026');
+      expect(html).toContain('Expediente oficial generado por el Sistema BUMAND · Fecha: 22/12/2026');
+      expect(html).not.toContain('Puppeteer');
+      expect(html).not.toContain('02:25');
+
+      // Firmas corregidas: Estudiante (izquierda) + Mentor (derecha)
       expect(html).toContain('Franz Raul Salazar Vasquez');
-      expect(html).toContain('MENTOR ASIGNADO BUMAND');
+      expect(html).toContain('Firma del Estudiante');
+      expect(html).toContain('Firma y Sello del Mentor');
+      expect(html.indexOf('Firma del Estudiante')).toBeLessThan(
+        html.indexOf('Firma y Sello del Mentor'),
+      );
       expect(html).not.toContain('Lic. Angel Javier Ali Paz');
     });
 
-    it('calcula horas exactas al segundo (10:00:00 -> 13:21:00 = 03:21:00), muestra Hora Inicio/Hora Fin/Horas Totales, deduplica filas idénticas y usa el mentor real', async () => {
+    it('calcula horas exactas solo de prácticas (excluyendo escuela_lideres y acciones_servicio), usa tabla limpia de 5 columnas, deduplica y formatea emisión en America/La_Paz', async () => {
       const becario_aydee = {
         id: 7,
         usuario_id: 37,
@@ -1156,7 +1200,7 @@ describe('PdfServicio - Planillas Oficiales de Donación (Refrigerio y Transport
           minutos_retraso: 0,
           dentro_de_radio: true,
         },
-        // Registro con ingreso pero sin hora_salida -> debe mostrar — y 00:00:00
+        // Registro con ingreso pero sin hora_salida -> debe mostrar Sin salida y 00:00:00
         {
           id: 503,
           becario_id: 7,
@@ -1180,31 +1224,67 @@ describe('PdfServicio - Planillas Oficiales de Donación (Refrigerio y Transport
           minutos_retraso: 0,
           dentro_de_radio: true,
         },
+        // Escuela de Líderes -> DEBE EXCLUIRSE por completo (no mostrarse ni sumarse)
+        {
+          id: 505,
+          becario_id: 7,
+          fecha: '2026-12-11',
+          tipo: 'escuela_lideres',
+          hora_ingreso: '14:30:00',
+          hora_salida: '17:30:00',
+          horas_trabajadas: 3.0,
+          minutos_retraso: 0,
+          dentro_de_radio: true,
+        },
+        // Acciones de Servicio -> DEBE EXCLUIRSE por completo (no cuenta horas ni aparece)
+        {
+          id: 506,
+          becario_id: 7,
+          fecha: '2026-12-12',
+          tipo: 'acciones_servicio',
+          hora_ingreso: '09:00:00',
+          hora_salida: '12:00:00',
+          horas_trabajadas: 3.0,
+          minutos_retraso: 0,
+          dentro_de_radio: true,
+        },
       ];
 
-      const servicio_pdf = new PdfServicio(
-        undefined,
-        undefined,
-        { createQueryBuilder: jest.fn().mockReturnValue(crearConstructorConsultaMock(asistencias_aydee)) } as never,
-        { findOne: jest.fn().mockResolvedValue(becario_aydee) } as never,
-      );
+      jest.useFakeTimers();
+      jest.setSystemTime(new Date('2026-12-23T02:25:00.000Z')); // 22/12/2026 22:25 en America/La_Paz
+      let res: Awaited<ReturnType<PdfServicio['generarAsistenciaMensualEstudiantePdf']>>;
+      let html = '';
+      try {
+        const servicio_pdf = new PdfServicio(
+          undefined,
+          undefined,
+          { createQueryBuilder: jest.fn().mockReturnValue(crearConstructorConsultaMock(asistencias_aydee)) } as never,
+          { findOne: jest.fn().mockResolvedValue(becario_aydee) } as never,
+        );
 
-      const espia_pdf = jest
-        .spyOn(servicio_pdf, 'generarPdf')
-        .mockResolvedValue(Buffer.from('PDF_KARDEX_OK'));
+        const espia_pdf = jest
+          .spyOn(servicio_pdf, 'generarPdf')
+          .mockResolvedValue(Buffer.from('PDF_KARDEX_OK'));
 
-      const res = await servicio_pdf.generarAsistenciaMensualEstudiantePdf({
-        becario_id: 7,
-        mes: '2026-12',
-      });
+        res = await servicio_pdf.generarAsistenciaMensualEstudiantePdf({
+          becario_id: 7,
+          mes: '2026-12',
+        });
+        html = espia_pdf.mock.calls[0][0];
+      } finally {
+        jest.useRealTimers();
+      }
 
       expect(res.bufer.toString()).toBe('PDF_KARDEX_OK');
-      const html = espia_pdf.mock.calls[0][0];
 
-      // Columnas claras alineadas con Informe Mensual institucional (Imagen 2)
+      // Cabecera institucional sin "Fundación"
+      expect(html).toContain('Diaconía FRIF-IFD');
+      expect(html).not.toContain('Fundación Diaconía');
+
+      // 5 columnas exactas del formato físico institucional (sin TIPO / ACTIVIDAD)
       expect(html).toContain('NRO.');
       expect(html).toContain('FECHA');
-      expect(html).toContain('TIPO / ACTIVIDAD');
+      expect(html).not.toContain('TIPO / ACTIVIDAD');
       expect(html).toContain('HORA INGRESO');
       expect(html).toContain('HORA SALIDA');
       expect(html).toContain('TOTAL HORAS');
@@ -1215,7 +1295,15 @@ describe('PdfServicio - Planillas Oficiales de Donación (Refrigerio y Transport
       expect(html).not.toContain('Hora Prog.');
       expect(html).not.toContain('Hora GPS');
 
-      // Cálculo exacto: 03:21:00 + 00:00:00 + 04:15:30 = 07:36:30 (NO 04:15:36 ni duplicado 10:57:30)
+      // Exclusión absoluta de Escuela de Líderes y Acciones de Servicio (ni en tabla ni en resumen)
+      expect(html).not.toContain('2026-12-11');
+      expect(html).not.toContain('2026-12-12');
+      expect(html).not.toContain('Escuela de Líderes');
+      expect(html).not.toContain('Acciones de Servicio');
+      expect(html).toContain('Total Horas de Prácticas:');
+      expect(html).toContain('Meta Mensual:');
+
+      // Cálculo exacto solo de prácticas: 03:21:00 + 00:00:00 + 04:15:30 = 07:36:30 (NO incluye 3h de servicio ni 3h de líderes)
       expect(html).toContain('10:00:00');
       expect(html).toContain('13:21:00');
       expect(html).toContain('03:21:00');
@@ -1230,11 +1318,19 @@ describe('PdfServicio - Planillas Oficiales de Donación (Refrigerio y Transport
       const apariciones_dic03 = (tbody_match![1].match(/2026-12-03/g) || []).length;
       expect(apariciones_dic03).toBe(1);
 
-      // Horario real del becario, firmas institucionales y mentor real (nunca Angel Javier Ali Paz para Aydee)
+      // Fecha/hora de emisión en America/La_Paz (22/12/2026 22:25, nunca 23/12/2026 02:25 UTC)
+      expect(html).toContain('La Paz, 22-12-2026');
+      expect(html).toContain('Emisión: 22/12/2026 22:25');
+      expect(html).not.toContain('02:25');
+
+      // Horario real del becario, firmas institucionales y mentor real
       expect(html).toContain('Lun 10:00-14:00 · Mié 10:00-14:00');
       expect(html).toContain('Elsa Quinteros Aquino');
       expect(html).toContain('Firma del Estudiante');
-      expect(html).toContain('Responsable Asignado');
+      expect(html).toContain('Firma y Sello del Mentor');
+      expect(html.indexOf('Firma del Estudiante')).toBeLessThan(
+        html.indexOf('Firma y Sello del Mentor'),
+      );
       expect(html).not.toContain('Lic. Angel Javier Ali Paz');
     });
 
