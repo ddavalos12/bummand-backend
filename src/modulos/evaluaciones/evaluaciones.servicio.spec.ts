@@ -20,6 +20,10 @@ import { ConfiguracionInstitucional } from '../becarios/entidades/configuracion-
 import { Becario } from '../becarios/entidades/becario.entidad';
 import { Rol, Usuario } from '../usuarios/entidades/usuario.entidad';
 import { GuardarTareaCatalogoLideresDto } from './dtos/escuela-lideres.dto';
+import {
+  AccionConvalidacion,
+  ConvalidarAdministracionDto,
+} from './dtos/convalidar-administracion.dto';
 
 describe('EvaluacionesServicio', () => {
   let servicio: EvaluacionesServicio;
@@ -1522,6 +1526,410 @@ describe('EvaluacionesServicio', () => {
       expect(guardada.archivo_historial_academico).toBe('https://pub-r2.dev/academicos/hist-1.pdf');
       expect((guardada.datos_formulario as any).record_academico_nombre).toBe('Record_Oficial.pdf');
       expect((guardada.datos_formulario as any).historial_academico_nombre).toBe('Historial_Oficial.pdf');
+    });
+  });
+
+  describe('Bandeja Académica, Convalidación/Observación, Promedio post-subida y F-03 Observado', () => {
+    it('permite subir Récord + Historial y luego registrar promedio_academico = 85 sin lanzar 409, bloqueando duplicados posteriores', async () => {
+      const becario_usuario: Usuario = { id: 25, rol: Rol.BECARIO } as any;
+      becario_repo.findOne.mockResolvedValue({ id: 8, usuario_id: 25 });
+      periodo_repo.find.mockResolvedValue([
+        { id: 2, nombre: 'Semestre II - 2026', estado: EstadoPeriodo.ABIERTO },
+      ]);
+      evaluador_repo.findOne.mockResolvedValue({ id: 2, tipo: 'becario' });
+
+      let evaluacion_en_bd: any = null;
+      evaluacion_repo.findOne.mockImplementation(async () => evaluacion_en_bd);
+      evaluacion_repo.create.mockImplementation((d: any) => ({ ...d, id: 301 }));
+      evaluacion_repo.save.mockImplementation(async (e: any) => {
+        evaluacion_en_bd = { ...e, id: e.id || 301 };
+        return evaluacion_en_bd;
+      });
+
+      const tras_record = await servicio.subirDocumentoAcademico(
+        { periodo_id: 2, tipo_documento: 'record_academico' },
+        {
+          originalname: 'Record_Sem2.pdf',
+          filename: 'record-sem2.pdf',
+          url: 'https://pub-r2.dev/academicos/record-sem2.pdf',
+          size: 4096,
+        },
+        becario_usuario,
+      );
+      expect(tras_record.estado).toBe(EstadoEvaluacion.EN_REVISION_ADMINISTRACION);
+      expect(tras_record.promedio_academico ?? 0).toBe(0);
+
+      const tras_historial = await servicio.subirDocumentoAcademico(
+        { periodo_id: 2, tipo_documento: 'historial_academico' },
+        {
+          originalname: 'Historial_Sem2.pdf',
+          filename: 'historial-sem2.pdf',
+          url: 'https://pub-r2.dev/academicos/historial-sem2.pdf',
+          size: 5120,
+        },
+        becario_usuario,
+      );
+      expect(tras_historial.estado).toBe(EstadoEvaluacion.EN_REVISION_ADMINISTRACION);
+      expect(tras_historial.archivo_record_academico).toBe(
+        'https://pub-r2.dev/academicos/record-sem2.pdf',
+      );
+      expect(tras_historial.archivo_historial_academico).toBe(
+        'https://pub-r2.dev/academicos/historial-sem2.pdf',
+      );
+
+      const tras_promedio = await servicio.procesarReceptorAcademica(
+        {
+          becario_id: 8,
+          periodo_id: 2,
+          promedio_academico: 85,
+          materias_reprobadas: 0,
+        },
+        becario_usuario,
+      );
+
+      expect(tras_promedio.promedio_academico).toBe(85);
+      expect(tras_promedio.puntaje).toBe(20);
+      expect(tras_promedio.estado).toBe(EstadoEvaluacion.EN_REVISION_ADMINISTRACION);
+      expect(tras_promedio.archivo_record_academico).toBe(
+        'https://pub-r2.dev/academicos/record-sem2.pdf',
+      );
+      expect(tras_promedio.archivo_historial_academico).toBe(
+        'https://pub-r2.dev/academicos/historial-sem2.pdf',
+      );
+      expect((tras_promedio.datos_formulario as any).promedio_academico).toBe(85);
+      expect((tras_promedio.datos_formulario as any).materias_reprobadas).toBe(0);
+
+      await expect(
+        servicio.procesarReceptorAcademica(
+          { becario_id: 8, periodo_id: 2, promedio_academico: 90 },
+          becario_usuario,
+        ),
+      ).rejects.toThrow(ConflictException);
+    });
+
+    it('convalida desde administración actualizando promedio_academico, materias_reprobadas y aplicando reglas contractuales sobre 20 pts', async () => {
+      const admin_usuario: Usuario = {
+        id: 1,
+        nombre: 'Admin Central',
+        rol: Rol.ADMINISTRADOR,
+      } as any;
+
+      const pipe = new ValidationPipe({
+        whitelist: true,
+        forbidNonWhitelisted: true,
+        transform: true,
+      });
+      const dto_validado = (await pipe.transform(
+        {
+          accion: 'convalidar',
+          promedio_academico: 82.5,
+          materias_reprobadas: 1,
+          observaciones_administracion: 'Verificado con kárdex oficial',
+        },
+        { type: 'body', metatype: ConvalidarAdministracionDto },
+      )) as ConvalidarAdministracionDto;
+      expect(dto_validado.promedio_academico).toBe(82.5);
+      expect(dto_validado.materias_reprobadas).toBe(1);
+
+      // Caso 1: promedio >= 75 sin reprobadas -> 20 pts
+      evaluacion_repo.findOne.mockResolvedValueOnce({
+        id: 401,
+        becario_id: 8,
+        periodo_id: 2,
+        modulo_id: 2,
+        estado: EstadoEvaluacion.EN_REVISION_ADMINISTRACION,
+        promedio_academico: 0,
+        puntaje: null,
+        datos_formulario: {},
+      });
+      evaluacion_repo.save.mockImplementation(async (e: any) => e);
+
+      const res_optimo = await servicio.convalidarEvaluacionAcademica(
+        401,
+        {
+          accion: AccionConvalidacion.CONVALIDAR,
+          promedio_academico: 85,
+          materias_reprobadas: 0,
+          observaciones_administracion: 'Promedio verificado desde récord',
+        },
+        admin_usuario,
+      );
+      expect(res_optimo.estado).toBe(EstadoEvaluacion.COMPLETADO);
+      expect(res_optimo.promedio_academico).toBe(85);
+      expect(res_optimo.puntaje).toBe(20);
+      expect((res_optimo.datos_formulario as any).hubo_edicion_administracion).toBe(true);
+      expect((res_optimo.datos_formulario as any).promedio_academico).toBe(85);
+      expect((res_optimo.datos_formulario as any).materias_reprobadas).toBe(0);
+
+      // Caso 2: promedio < 75 sin reprobadas -> proporcional sobre 20 pts (60/75 * 20 = 16)
+      evaluacion_repo.findOne.mockResolvedValueOnce({
+        id: 402,
+        becario_id: 8,
+        periodo_id: 2,
+        modulo_id: 2,
+        estado: EstadoEvaluacion.EN_REVISION_ADMINISTRACION,
+        promedio_academico: 0,
+        datos_formulario: {},
+      });
+      const res_proporcional = await servicio.convalidarEvaluacionAcademica(
+        402,
+        { promedio_academico: 60, materias_reprobadas: 0 },
+        admin_usuario,
+      );
+      expect(res_proporcional.puntaje).toBe(16);
+
+      // Caso 3: 1 materia reprobada con promedio > 51 -> máx 10 pts
+      evaluacion_repo.findOne.mockResolvedValueOnce({
+        id: 403,
+        becario_id: 8,
+        periodo_id: 2,
+        modulo_id: 2,
+        estado: EstadoEvaluacion.EN_REVISION_ADMINISTRACION,
+        promedio_academico: 78,
+        datos_formulario: {},
+      });
+      const res_una_reprobada = await servicio.convalidarEvaluacionAcademica(
+        403,
+        { promedio_academico: 78, materias_reprobadas: 1 },
+        admin_usuario,
+      );
+      expect(res_una_reprobada.puntaje).toBe(10);
+      expect((res_una_reprobada.datos_formulario as any).materias_reprobadas).toBe(1);
+
+      // Caso 4: 1 materia reprobada con promedio <= 51 -> 0 pts
+      evaluacion_repo.findOne.mockResolvedValueOnce({
+        id: 404,
+        becario_id: 8,
+        periodo_id: 2,
+        modulo_id: 2,
+        estado: EstadoEvaluacion.EN_REVISION_ADMINISTRACION,
+        promedio_academico: 50,
+        datos_formulario: {},
+      });
+      const res_una_reprobada_baja = await servicio.convalidarEvaluacionAcademica(
+        404,
+        { promedio_academico: 50, materias_reprobadas: 1 },
+        admin_usuario,
+      );
+      expect(res_una_reprobada_baja.puntaje).toBe(0);
+
+      // Caso 5: >= 2 materias reprobadas -> 0 pts
+      evaluacion_repo.findOne.mockResolvedValueOnce({
+        id: 405,
+        becario_id: 8,
+        periodo_id: 2,
+        modulo_id: 2,
+        estado: EstadoEvaluacion.EN_REVISION_ADMINISTRACION,
+        promedio_academico: 88,
+        datos_formulario: {},
+      });
+      const res_dos_reprobadas = await servicio.convalidarEvaluacionAcademica(
+        405,
+        { promedio_academico: 88, materias_reprobadas: 2 },
+        admin_usuario,
+      );
+      expect(res_dos_reprobadas.puntaje).toBe(0);
+      expect((res_dos_reprobadas.datos_formulario as any).materias_reprobadas).toBe(2);
+    });
+
+    it('permite observar desde administración en convalidarEvaluacionAcademica y desbloquea resubida de documentos y corrección de promedio', async () => {
+      const admin_usuario: Usuario = {
+        id: 1,
+        nombre: 'Admin Central',
+        rol: Rol.ADMINISTRADOR,
+      } as any;
+      const becario_usuario: Usuario = { id: 25, rol: Rol.BECARIO } as any;
+      becario_repo.findOne.mockResolvedValue({ id: 8, usuario_id: 25 });
+      periodo_repo.find.mockResolvedValue([
+        { id: 2, nombre: 'Semestre II - 2026', estado: EstadoPeriodo.ABIERTO },
+      ]);
+      evaluador_repo.findOne.mockResolvedValue({ id: 2, tipo: 'becario' });
+
+      let evaluacion_bd: any = {
+        id: 410,
+        becario_id: 8,
+        periodo_id: 2,
+        modulo_id: 2,
+        estado: EstadoEvaluacion.EN_REVISION_ADMINISTRACION,
+        promedio_academico: 62,
+        archivo_record_academico: 'https://pub-r2.dev/academicos/rec-viejo.pdf',
+        archivo_historial_academico: 'https://pub-r2.dev/academicos/hist-viejo.pdf',
+        datos_formulario: { promedio_academico: 62 },
+      };
+
+      evaluacion_repo.findOne.mockImplementation(async () => evaluacion_bd);
+      evaluacion_repo.save.mockImplementation(async (e: any) => {
+        evaluacion_bd = { ...e };
+        return evaluacion_bd;
+      });
+
+      const observada = await servicio.convalidarEvaluacionAcademica(
+        410,
+        {
+          accion: AccionConvalidacion.OBSERVAR,
+          observaciones_administracion: 'El récord está borroso, sube el PDF oficial y corrige tu promedio.',
+        },
+        admin_usuario,
+      );
+      expect(observada.estado).toBe(EstadoEvaluacion.OBSERVADO);
+      expect(observada.observaciones).toContain('El récord está borroso');
+
+      const nuevo_record = await servicio.subirDocumentoAcademico(
+        { periodo_id: 2, tipo_documento: 'record_academico' },
+        {
+          originalname: 'Record_Corregido.pdf',
+          filename: 'record-corregido.pdf',
+          url: 'https://pub-r2.dev/academicos/record-corregido.pdf',
+          size: 2048,
+        },
+        becario_usuario,
+      );
+      expect(nuevo_record.archivo_record_academico).toBe(
+        'https://pub-r2.dev/academicos/record-corregido.pdf',
+      );
+
+      const nuevo_historial = await servicio.subirDocumentoAcademico(
+        { periodo_id: 2, tipo_documento: 'historial_academico' },
+        {
+          originalname: 'Historial_Corregido.pdf',
+          filename: 'historial-corregido.pdf',
+          url: 'https://pub-r2.dev/academicos/historial-corregido.pdf',
+          size: 2048,
+        },
+        becario_usuario,
+      );
+      expect(nuevo_historial.archivo_historial_academico).toBe(
+        'https://pub-r2.dev/academicos/historial-corregido.pdf',
+      );
+
+      const promedio_corregido = await servicio.procesarReceptorAcademica(
+        { becario_id: 8, periodo_id: 2, promedio_academico: 81.5, materias_reprobadas: 0 },
+        becario_usuario,
+      );
+      expect(promedio_corregido.promedio_academico).toBe(81.5);
+      expect(promedio_corregido.puntaje).toBe(20);
+      expect(promedio_corregido.estado).toBe(EstadoEvaluacion.EN_REVISION_ADMINISTRACION);
+    });
+
+    it('obtenerPendientesAdministracion devuelve supervisor_nombre real en raíz y becario.supervisor.nombre sin ser ocultado por "Envío directo"', async () => {
+      periodo_repo.find.mockResolvedValue([
+        { id: 2, nombre: 'Semestre II - 2026', estado: EstadoPeriodo.ABIERTO },
+      ]);
+      const mockQueryBuilder: any = {
+        leftJoinAndSelect: jest.fn().mockReturnThis(),
+        where: jest.fn().mockReturnThis(),
+        andWhere: jest.fn().mockReturnThis(),
+        orderBy: jest.fn().mockReturnThis(),
+        getMany: jest.fn().mockResolvedValue([
+          {
+            id: 501,
+            becario_id: 2,
+            periodo_id: 2,
+            modulo_id: 2,
+            estado: EstadoEvaluacion.EN_REVISION_ADMINISTRACION,
+            promedio_academico: 82,
+            archivo_record_academico: 'https://pub-r2.dev/academicos/rec.pdf',
+            archivo_historial_academico: 'https://pub-r2.dev/academicos/hist.pdf',
+            periodo: { id: 2, nombre: 'Semestre II - 2026', estado: EstadoPeriodo.ABIERTO },
+            becario: {
+              id: 2,
+              supervisor_id: 14,
+              usuario: { nombre: 'Daniel Davalos Quiñonez' },
+              supervisor: { id: 14, nombre: 'Franz Raul Salazar Vasquez' },
+            },
+            datos_formulario: {
+              supervisor_nombre: 'Envío directo',
+            },
+          },
+        ]),
+      };
+      evaluacion_repo.createQueryBuilder = jest.fn().mockReturnValue(mockQueryBuilder);
+
+      const lista = await servicio.obtenerPendientesAdministracion(2);
+
+      expect(lista).toHaveLength(1);
+      expect((lista[0] as any).supervisor_nombre).toBe('Franz Raul Salazar Vasquez');
+      expect(lista[0].becario.supervisor.nombre).toBe('Franz Raul Salazar Vasquez');
+      expect((lista[0].datos_formulario as any).supervisor_nombre).toBe(
+        'Franz Raul Salazar Vasquez',
+      );
+    });
+
+    it('permite observar un F-03 desde administración y desbloquear nueva subida del documento firmado en subirDocumentoFirmadoF03', async () => {
+      const admin_usuario: Usuario = {
+        id: 1,
+        nombre: 'Admin Central',
+        rol: Rol.ADMINISTRADOR,
+      } as any;
+      const becario_usuario: Usuario = { id: 25, rol: Rol.BECARIO } as any;
+
+      becario_repo.findOne.mockResolvedValue({ id: 8, usuario_id: 25 });
+      periodo_repo.find.mockResolvedValue([
+        { id: 2, nombre: 'Semestre II - 2026', estado: EstadoPeriodo.ABIERTO },
+      ]);
+      modulo_repo.find.mockResolvedValue([{ id: 1, orden: 1 }]);
+      evaluador_repo.findOne.mockResolvedValue({ id: 3, tipo: 'pastor' });
+
+      let evaluacion_f03: any = {
+        id: 601,
+        becario_id: 8,
+        modulo_id: 1,
+        periodo_id: 2,
+        estado: EstadoEvaluacion.EN_REVISION_ADMINISTRACION,
+        archivo_pdf: 'https://pub-r2.dev/f03/ilegible.pdf',
+        datos_formulario: {},
+      };
+      let pastor_f03: any = {
+        id: 701,
+        evaluacion_id: 601,
+        pastor_nombre: 'Pr. Juan Quispe',
+        iglesia_nombre: 'Iglesia Central',
+        campos_formulario: { convalidado: false },
+      };
+
+      evaluacion_repo.findOne.mockImplementation(async () => evaluacion_f03);
+      evaluacion_repo.save.mockImplementation(async (e: any) => {
+        evaluacion_f03 = { ...e };
+        return evaluacion_f03;
+      });
+      evaluacion_pastor_repo.findOne.mockImplementation(async () => pastor_f03);
+      evaluacion_pastor_repo.save.mockImplementation(async (p: any) => {
+        pastor_f03 = { ...p };
+        return pastor_f03;
+      });
+
+      const observada = await servicio.registrarFormularioF03(
+        8,
+        {
+          becario_id: 8,
+          accion: 'observar',
+          estado: 'observado',
+          observaciones: 'Falta sello de la iglesia en el PDF escaneado.',
+        },
+        true,
+        admin_usuario,
+      );
+
+      expect((observada as any).estado).toBe(EstadoEvaluacion.OBSERVADO);
+      expect((observada as any).convalidado).toBe(false);
+      expect(evaluacion_f03.estado).toBe(EstadoEvaluacion.OBSERVADO);
+      expect(evaluacion_f03.observaciones).toContain('Falta sello de la iglesia');
+
+      const resubida = await servicio.subirDocumentoFirmadoF03(
+        {},
+        {
+          originalname: 'F03_Firmado_Con_Sello.pdf',
+          filename: 'f03-con-sello.pdf',
+          mimetype: 'application/pdf',
+          size: 32000,
+          url: 'https://pub-r2.dev/f03/f03-con-sello.pdf',
+        },
+        becario_usuario,
+      );
+
+      expect(resubida.exito).toBe(true);
+      expect(resubida.archivo_pdf).toBe('https://pub-r2.dev/f03/f03-con-sello.pdf');
+      expect(evaluacion_f03.estado).toBe(EstadoEvaluacion.BORRADOR);
     });
   });
 });

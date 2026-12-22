@@ -141,6 +141,8 @@ export interface DetalleModuloCalculo {
   contribucion_ponderada: number;
   estado: EstadoEvaluacion;
   observaciones?: string | null;
+  promedio_academico?: number;
+  materias_reprobadas?: number;
   archivo_record_academico?: string | null;
   archivo_historial_academico?: string | null;
   documentos?: Record<string, unknown> | null;
@@ -236,6 +238,56 @@ export class EvaluacionesServicio {
         estado !== EstadoEvaluacion.BORRADOR &&
         estado !== EstadoEvaluacion.OBSERVADO,
     );
+  }
+
+  private calcularPuntajeAcademicoOficial20(
+    promedio: number,
+    materias_reprobadas = 0,
+  ): number {
+    const promedio_numerico = Number(promedio);
+    const reprobadas = Math.max(0, Math.floor(Number(materias_reprobadas) || 0));
+    if (!Number.isFinite(promedio_numerico) || promedio_numerico <= 0) {
+      return 0;
+    }
+    if (reprobadas >= 2) {
+      return 0;
+    }
+    if (reprobadas === 1) {
+      return promedio_numerico > 51 ? 10 : 0;
+    }
+    if (promedio_numerico >= 75) {
+      return 20;
+    }
+    return Number(
+      Math.min(20, Math.max(0, (promedio_numerico / 75) * 20)).toFixed(2),
+    );
+  }
+
+  private puedeRegistrarNotasAcademicas(evaluacion?: Evaluacion | null): boolean {
+    if (!evaluacion) {
+      return true;
+    }
+    if (!this.esEvaluacionYaEnviada(evaluacion.estado)) {
+      return true;
+    }
+    if (evaluacion.estado === EstadoEvaluacion.EN_REVISION_ADMINISTRACION) {
+      const promedio_actual =
+        evaluacion.promedio_academico !== null &&
+        evaluacion.promedio_academico !== undefined
+          ? Number(evaluacion.promedio_academico)
+          : 0;
+      if (!Number.isFinite(promedio_actual) || promedio_actual <= 0) {
+        return true;
+      }
+      const datos_form = (evaluacion.datos_formulario || {}) as Record<string, any>;
+      if (
+        datos_form.reapertura_por_observacion === true &&
+        datos_form.promedio_actualizado_en_observacion !== true
+      ) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private async resolverBecarioIdParaConsulta(becario_o_usuario_id: number): Promise<number> {
@@ -405,6 +457,19 @@ export class EvaluacionesServicio {
         observaciones: evaluacion_encontrada?.observaciones ?? null,
         ...(modulo_id === 2
           ? {
+              promedio_academico:
+                evaluacion_encontrada?.promedio_academico !== null &&
+                evaluacion_encontrada?.promedio_academico !== undefined
+                  ? Number(evaluacion_encontrada.promedio_academico)
+                  : datos_form_modulo?.promedio_academico !== undefined &&
+                      datos_form_modulo?.promedio_academico !== null
+                    ? Number(datos_form_modulo.promedio_academico)
+                    : 0,
+              materias_reprobadas:
+                datos_form_modulo?.materias_reprobadas !== undefined &&
+                datos_form_modulo?.materias_reprobadas !== null
+                  ? Number(datos_form_modulo.materias_reprobadas)
+                  : 0,
               archivo_record_academico:
                 evaluacion_encontrada?.archivo_record_academico ?? null,
               archivo_historial_academico:
@@ -491,8 +556,19 @@ export class EvaluacionesServicio {
     id: number,
     dto: GuardarFormularioF03Dto,
     es_por_becario = false,
+    usuario?: Usuario,
   ): Promise<EvaluacionPastor> {
     let evaluacion: Evaluacion | null = null;
+    const es_rol_becario = usuario?.rol === Rol.BECARIO;
+    const es_revisor_autorizado =
+      usuario?.rol === Rol.ADMINISTRADOR || usuario?.rol === Rol.SUPERVISOR;
+    const estado_dto_norm = String(dto.estado || '').trim().toLowerCase();
+    const accion_dto_norm = String(dto.accion || '').trim().toLowerCase();
+    const solicita_observar =
+      !es_rol_becario &&
+      (accion_dto_norm === 'observar' ||
+        estado_dto_norm === EstadoEvaluacion.OBSERVADO ||
+        estado_dto_norm === 'observada');
     const truncar = (valor: string | null | undefined, max: number): string | null =>
       valor !== undefined && valor !== null && String(valor).trim() !== ''
         ? String(valor).trim().slice(0, max)
@@ -654,7 +730,12 @@ export class EvaluacionesServicio {
           where: { becario_id: becario.id, modulo_id: modulo_1_id, periodo_id: periodo_activo_id },
         });
 
-        if (evaluacion && this.esEvaluacionYaEnviada(evaluacion.estado)) {
+        if (
+          evaluacion &&
+          !es_revisor_autorizado &&
+          !solicita_observar &&
+          this.esEvaluacionYaEnviada(evaluacion.estado)
+        ) {
           throw new ConflictException('El formulario ya fue enviado en este periodo');
         }
 
@@ -695,7 +776,7 @@ export class EvaluacionesServicio {
           evaluacion = await this.evaluacion_repo.save(evaluacion);
         }
       } else if (!evaluacion) {
-        return this.registrarFormularioF03(id, { ...dto, becario_id: id }, true);
+        return this.registrarFormularioF03(id, { ...dto, becario_id: id }, true, usuario);
       }
     }
 
@@ -738,17 +819,29 @@ export class EvaluacionesServicio {
     if (dto.fecha_recepcion) campos_extra.fecha_recepcion = dto.fecha_recepcion;
 
     const solicita_solo_revision =
-      dto.convalidado === false ||
-      dto.estado === 'en_revision' ||
-      dto.estado === 'pendiente' ||
-      dto.estado === 'borrador';
-    const es_convalidado = !solicita_solo_revision;
+      !solicita_observar &&
+      (dto.convalidado === false ||
+        estado_dto_norm === 'en_revision' ||
+        estado_dto_norm === 'pendiente' ||
+        estado_dto_norm === 'borrador');
+    const es_convalidado = !solicita_observar && !solicita_solo_revision;
+
+    const motivo_observacion_f03 =
+      dto.observaciones_administracion ||
+      dto.observaciones ||
+      'Evaluación F-03 observada por Administración. Por favor verifica el documento firmado y vuelve a subirlo.';
 
     const campos_formulario_unificados = {
       ...campos_extra,
       ...(dto.respuestas || {}),
       ...(dto.campos_formulario || {}),
       convalidado: es_convalidado,
+      ...(solicita_observar
+        ? {
+            estado: EstadoEvaluacion.OBSERVADO,
+            observaciones_administracion: motivo_observacion_f03,
+          }
+        : {}),
     };
     const tiene_campos = Object.keys(campos_formulario_unificados).length > 0;
 
@@ -773,7 +866,7 @@ export class EvaluacionesServicio {
       if (dto.pastor_nombre) detalle.pastor_nombre = pastor_nombre_final;
       if (dto.pastor_correo !== undefined) detalle.pastor_correo = pastor_correo_final;
       if (dto.pastor_celular !== undefined) detalle.pastor_celular = pastor_celular_final;
-      detalle.iglesia_nombre = iglesia_nombre_final;
+      if (dto.iglesia_nombre) detalle.iglesia_nombre = iglesia_nombre_final;
       if (dto.iglesia_direccion !== undefined) detalle.iglesia_direccion = iglesia_direccion_final;
       if (tiene_campos || dto.campos_formulario !== undefined) {
         detalle.campos_formulario = tiene_campos
@@ -791,12 +884,28 @@ export class EvaluacionesServicio {
         : Number(puntaje_num.toFixed(2));
       evaluacion.puntaje = puntaje_20;
     }
-    evaluacion.estado = es_convalidado
-      ? EstadoEvaluacion.COMPLETADO
-      : EstadoEvaluacion.EN_REVISION_ADMINISTRACION;
+    evaluacion.estado = solicita_observar
+      ? EstadoEvaluacion.OBSERVADO
+      : es_convalidado
+        ? EstadoEvaluacion.COMPLETADO
+        : EstadoEvaluacion.EN_REVISION_ADMINISTRACION;
 
-    if (dto.observaciones !== undefined) {
-      evaluacion.observaciones = dto.observaciones;
+    const datos_form_previos_f03 =
+      (evaluacion.datos_formulario as Record<string, any>) || {};
+    if (solicita_observar) {
+      evaluacion.observaciones = motivo_observacion_f03;
+      evaluacion.datos_formulario = {
+        ...datos_form_previos_f03,
+        observaciones_administracion: motivo_observacion_f03,
+        observacion_administracion: {
+          admin_id: usuario?.id ?? null,
+          admin_nombre: usuario?.nombre ?? 'Administración Central',
+          fecha_observacion: new Date().toISOString(),
+          observaciones: motivo_observacion_f03,
+        },
+      };
+    } else if (dto.observaciones_administracion !== undefined || dto.observaciones !== undefined) {
+      evaluacion.observaciones = dto.observaciones_administracion ?? dto.observaciones ?? '';
     } else if (
       es_convalidado &&
       evaluacion.observaciones === 'Evaluación F-03 ministerial favorable por el pastor local.'
@@ -808,19 +917,48 @@ export class EvaluacionesServicio {
     evaluacion.fecha_evaluacion = new Date();
     await this.evaluacion_repo.save(evaluacion);
 
+    if (solicita_observar && this.notificaciones_servicio && this.becario_repo?.findOne) {
+      try {
+        const becario_notif = await this.becario_repo.findOne({
+          where: { id: evaluacion.becario_id },
+        });
+        if (becario_notif?.usuario_id) {
+          await this.notificaciones_servicio.crear({
+            usuario_id: becario_notif.usuario_id,
+            tipo: 'evaluacion_observada',
+            mensaje: `Tu Formulario F-03 fue observado por Administración: ${motivo_observacion_f03}`,
+          });
+        }
+      } catch {
+        // Notificación no bloqueante
+      }
+    }
+
+    const estado_respuesta_f03 = solicita_observar
+      ? EstadoEvaluacion.OBSERVADO
+      : es_convalidado
+        ? 'completada'
+        : 'en_revision';
+
     this.tiempo_real_gateway?.notificarEvaluacion({
-      accion: es_convalidado ? 'f03_aprobado' : 'f03_en_revision',
+      accion: solicita_observar
+        ? 'f03_observado'
+        : es_convalidado
+          ? 'f03_aprobado'
+          : 'f03_en_revision',
       modulo_id: 1,
       becario_id: evaluacion.becario_id,
       evaluacion_id: evaluacion.id,
       puntaje: evaluacion.puntaje,
-      estado: es_convalidado ? 'completada' : 'en_revision',
+      estado: estado_respuesta_f03,
       convalidado: es_convalidado,
+      observaciones: evaluacion.observaciones,
     });
 
     return Object.assign(pastor_guardado, {
-      estado: es_convalidado ? 'completada' : 'en_revision',
+      estado: estado_respuesta_f03,
       convalidado: es_convalidado,
+      observaciones: evaluacion.observaciones || null,
       puntaje: evaluacion.puntaje !== null && evaluacion.puntaje !== undefined ? Number(evaluacion.puntaje) : null,
     });
   }
@@ -838,7 +976,12 @@ export class EvaluacionesServicio {
       if (!becario_id) becario_id = usuario.id;
     }
     const id_referencia = becario_id || dto.evaluacion_id || 1;
-    return this.registrarFormularioF03(id_referencia, { ...dto, becario_id: id_referencia }, true);
+    return this.registrarFormularioF03(
+      id_referencia,
+      { ...dto, becario_id: id_referencia },
+      true,
+      usuario,
+    );
   }
 
   private extraerMetadataDocumentoFirmadoF03(
@@ -1035,7 +1178,10 @@ export class EvaluacionesServicio {
     } else {
       evaluacion.archivo_pdf = archivo_url_segura;
       evaluacion.datos_formulario = nuevos_datos_formulario;
-      if (evaluacion.estado === EstadoEvaluacion.PENDIENTE) {
+      if (
+        evaluacion.estado === EstadoEvaluacion.PENDIENTE ||
+        evaluacion.estado === EstadoEvaluacion.OBSERVADO
+      ) {
         evaluacion.estado = EstadoEvaluacion.BORRADOR;
       }
     }
@@ -1156,6 +1302,7 @@ export class EvaluacionesServicio {
         becario_id: becario_id_resuelto,
         estado: evaluacion?.estado || 'pendiente',
         puntaje: evaluacion?.puntaje ?? null,
+        observaciones: evaluacion?.observaciones || null,
         archivo_pdf: documento_firmado?.url || evaluacion?.archivo_pdf || null,
         documento_firmado,
         pastor_nombre: b?.iglesia?.pastor_nombre || null,
@@ -1190,6 +1337,7 @@ export class EvaluacionesServicio {
         becario_id: becario_id_resuelto,
         estado: evaluacion.estado,
         puntaje: evaluacion.puntaje ?? null,
+        observaciones: evaluacion.observaciones || null,
         archivo_pdf: documento_firmado?.url || evaluacion.archivo_pdf || null,
         documento_firmado,
         pastor_nombre: b?.iglesia?.pastor_nombre || null,
@@ -1214,6 +1362,7 @@ export class EvaluacionesServicio {
       becario_id: becario_id_resuelto,
       estado: evaluacion.estado,
       puntaje: evaluacion.puntaje !== null && evaluacion.puntaje !== undefined ? Number(evaluacion.puntaje) : null,
+      observaciones: evaluacion.observaciones || null,
       archivo_pdf: documento_firmado?.url || evaluacion.archivo_pdf || null,
       documento_firmado,
     });
@@ -1231,6 +1380,7 @@ export class EvaluacionesServicio {
     puntaje: number | null;
     estado: string;
     convalidado?: boolean;
+    observaciones?: string | null;
     iglesia_nombre: string | null;
     pastor_nombre: string | null;
     pastor_celular: string | null;
@@ -1312,6 +1462,7 @@ export class EvaluacionesServicio {
       puntaje: number | null;
       estado: string;
       convalidado: boolean;
+      observaciones: string | null;
       iglesia_nombre: string | null;
       pastor_nombre: string | null;
       pastor_celular: string | null;
@@ -1346,6 +1497,7 @@ export class EvaluacionesServicio {
           puntaje: null,
           estado: 'pendiente',
           convalidado: false,
+          observaciones: null,
           iglesia_nombre,
           pastor_nombre,
           pastor_celular,
@@ -1362,8 +1514,11 @@ export class EvaluacionesServicio {
       const es_placeholder_autogenerado =
         ev.observaciones === 'Evaluación F-03 ministerial favorable por el pastor local.' &&
         campos_ev.convalidado !== true;
+      const es_observado = ev.estado === EstadoEvaluacion.OBSERVADO;
       const convalidado =
-        campos_ev.convalidado === false || es_placeholder_autogenerado
+        es_observado ||
+        campos_ev.convalidado === false ||
+        es_placeholder_autogenerado
           ? false
           : campos_ev.convalidado === true || ev.estado === EstadoEvaluacion.COMPLETADO;
 
@@ -1374,8 +1529,13 @@ export class EvaluacionesServicio {
         ci: b.ci || '—',
         evaluacion_id: ev.id,
         puntaje: ev.puntaje !== null && ev.puntaje !== undefined ? Number(ev.puntaje) : null,
-        estado: convalidado ? 'completada' : 'en_revision',
+        estado: es_observado
+          ? EstadoEvaluacion.OBSERVADO
+          : convalidado
+            ? 'completada'
+            : 'en_revision',
         convalidado,
+        observaciones: ev.observaciones || null,
         iglesia_nombre: ev_pastor?.iglesia_nombre || iglesia_nombre,
         pastor_nombre: ev_pastor?.pastor_nombre || pastor_nombre,
         pastor_celular: ev_pastor?.pastor_celular || pastor_celular,
@@ -1626,9 +1786,16 @@ export class EvaluacionesServicio {
     });
   }
 
-  async cambiarEstado(id: number, estado: EstadoEvaluacion): Promise<Evaluacion> {
+  async cambiarEstado(
+    id: number,
+    estado: EstadoEvaluacion,
+    observaciones?: string,
+  ): Promise<Evaluacion> {
     const evaluacion = await this.obtenerPorId(id);
     evaluacion.estado = estado;
+    if (observaciones !== undefined) {
+      evaluacion.observaciones = observaciones;
+    }
     return this.evaluacion_repo.save(evaluacion);
   }
 
@@ -1673,18 +1840,34 @@ export class EvaluacionesServicio {
     return this.evaluador_repo.find({ order: { nombre: 'ASC' } });
   }
 
-  async procesarReceptorAcademica(dto: ReceptorAcademicaDto): Promise<Evaluacion> {
-    const promedio = Number(dto.promedio_academico);
-    let puntaje: number;
-    let observaciones: string;
-
-    if (promedio >= 75) {
-      puntaje = Math.min(Math.round(Math.max(promedio, 100)), 100);
-      observaciones = `Meta académica contractual cumplida con promedio de ${promedio} puntos.`;
-    } else {
-      puntaje = Math.round((promedio / 75) * 100);
-      observaciones = `Alerta académica: El promedio registrado (${promedio}) se encuentra por debajo del estándar contractual de 75 puntos. Puntaje ponderado ajustado: ${puntaje}/100.`;
+  async procesarReceptorAcademica(
+    dto: ReceptorAcademicaDto,
+    usuario?: Usuario,
+  ): Promise<Evaluacion> {
+    let becario_id_real = dto.becario_id;
+    if (usuario?.rol === Rol.BECARIO) {
+      if (this.becario_repo?.findOne) {
+        const becario = await this.becario_repo.findOne({
+          where: { usuario_id: usuario.id },
+        });
+        if (becario) {
+          becario_id_real = becario.id;
+        }
+      }
+      if (!becario_id_real) {
+        becario_id_real = usuario.id;
+      }
+    } else if (becario_id_real) {
+      becario_id_real = await this.resolverBecarioIdParaConsulta(becario_id_real);
     }
+
+    if (!becario_id_real) {
+      throw new BadRequestException(
+        'No se pudo determinar el becario para registrar el promedio académico',
+      );
+    }
+
+    const promedio = Number(Number(dto.promedio_academico).toFixed(2));
 
     let evaluador_id = 1;
     if (this.evaluador_repo?.findOne) {
@@ -1703,31 +1886,72 @@ export class EvaluacionesServicio {
     const periodo_id_real = await this.resolverPeriodoIdReal(dto.periodo_id, true);
 
     let evaluacion = await this.evaluacion_repo.findOne({
-      where: { becario_id: dto.becario_id, periodo_id: periodo_id_real, modulo_id: 2 },
+      where: { becario_id: becario_id_real, periodo_id: periodo_id_real, modulo_id: 2 },
     });
 
-    if (evaluacion && this.esEvaluacionYaEnviada(evaluacion.estado)) {
+    if (!this.puedeRegistrarNotasAcademicas(evaluacion)) {
       throw new ConflictException('El formulario ya fue enviado en este periodo');
     }
 
+    const datos_previos = ((evaluacion?.datos_formulario || {}) as Record<string, any>);
+    const materias_reprobadas =
+      dto.materias_reprobadas !== undefined && dto.materias_reprobadas !== null
+        ? Math.max(0, Math.floor(Number(dto.materias_reprobadas)))
+        : Math.max(0, Math.floor(Number(datos_previos.materias_reprobadas ?? 0)));
+
+    const puntaje_oficial_20 = this.calcularPuntajeAcademicoOficial20(
+      promedio,
+      materias_reprobadas,
+    );
+    const observaciones_calculadas =
+      dto.observaciones ||
+      (materias_reprobadas >= 2
+        ? `Alerta académica: ${materias_reprobadas} materias reprobadas registradas (Promedio: ${promedio} pts). Puntaje oficial: 0/20 pts.`
+        : materias_reprobadas === 1
+          ? `Observación académica: 1 materia reprobada con promedio de ${promedio} pts. Puntaje oficial: ${puntaje_oficial_20}/20 pts.`
+          : promedio >= 75
+            ? `Meta académica contractual cumplida con promedio de ${promedio} puntos (${puntaje_oficial_20}/20 pts).`
+            : `Alerta académica: El promedio registrado (${promedio}) se encuentra por debajo del estándar contractual de 75 puntos. Puntaje oficial: ${puntaje_oficial_20}/20 pts.`);
+
+    const nuevos_datos_formulario = {
+      ...datos_previos,
+      promedio_academico: promedio,
+      promedio_original:
+        datos_previos.promedio_original !== undefined &&
+        datos_previos.promedio_original !== null &&
+        Number(datos_previos.promedio_original) > 0
+          ? Number(datos_previos.promedio_original)
+          : promedio,
+      materias_reprobadas,
+      puntaje_oficial_20,
+      fecha_registro_promedio: new Date().toISOString(),
+      ...(datos_previos.reapertura_por_observacion === true
+        ? {
+            reapertura_por_observacion: false,
+            promedio_actualizado_en_observacion: true,
+          }
+        : {}),
+    };
+
     if (!evaluacion) {
       evaluacion = this.evaluacion_repo.create({
-        becario_id: dto.becario_id,
+        becario_id: becario_id_real,
         periodo_id: periodo_id_real,
         modulo_id: 2,
         evaluador_id,
-        puntaje,
-        estado: EstadoEvaluacion.COMPLETADO,
-        observaciones,
+        puntaje: puntaje_oficial_20,
+        estado: EstadoEvaluacion.EN_REVISION_ADMINISTRACION,
+        observaciones: observaciones_calculadas,
         promedio_academico: promedio,
         archivo_record_academico: dto.archivo_record_academico || null,
         archivo_historial_academico: dto.archivo_historial_academico || null,
+        datos_formulario: nuevos_datos_formulario,
         fecha_evaluacion: new Date(),
       });
     } else {
-      evaluacion.puntaje = puntaje;
-      evaluacion.estado = EstadoEvaluacion.COMPLETADO;
-      evaluacion.observaciones = observaciones;
+      evaluacion.puntaje = puntaje_oficial_20;
+      evaluacion.estado = EstadoEvaluacion.EN_REVISION_ADMINISTRACION;
+      evaluacion.observaciones = observaciones_calculadas;
       evaluacion.promedio_academico = promedio;
       if (dto.archivo_record_academico !== undefined) {
         evaluacion.archivo_record_academico = dto.archivo_record_academico || null;
@@ -1735,10 +1959,24 @@ export class EvaluacionesServicio {
       if (dto.archivo_historial_academico !== undefined) {
         evaluacion.archivo_historial_academico = dto.archivo_historial_academico || null;
       }
+      evaluacion.datos_formulario = nuevos_datos_formulario;
       evaluacion.fecha_evaluacion = new Date();
     }
 
-    return this.evaluacion_repo.save(evaluacion);
+    const guardada = await this.evaluacion_repo.save(evaluacion);
+
+    this.tiempo_real_gateway?.notificarEvaluacion({
+      accion: 'academica_promedio_registrado',
+      modulo_id: 2,
+      becario_id: becario_id_real,
+      evaluacion_id: guardada.id,
+      promedio_academico: promedio,
+      materias_reprobadas,
+      puntaje: puntaje_oficial_20,
+      estado: guardada.estado,
+    });
+
+    return guardada;
   }
 
   async registrarNotasEstudiante(dto: GuardarNotasEstudianteDto, usuario?: Usuario): Promise<Evaluacion> {
@@ -1756,7 +1994,7 @@ export class EvaluacionesServicio {
     const evaluacion_existente_mod2 = await this.evaluacion_repo.findOne({
       where: { becario_id: dto.becario_id, periodo_id: periodo_id_real, modulo_id: 2 },
     });
-    if (evaluacion_existente_mod2 && this.esEvaluacionYaEnviada(evaluacion_existente_mod2.estado)) {
+    if (!this.puedeRegistrarNotasAcademicas(evaluacion_existente_mod2)) {
       throw new ConflictException('El formulario ya fue enviado en este periodo');
     }
 
@@ -1827,7 +2065,8 @@ export class EvaluacionesServicio {
 
     const suma_notas = dto.materias.reduce((acc, m) => acc + Number(m.nota || 0), 0);
     const promedio = dto.materias.length > 0 ? Number((suma_notas / dto.materias.length).toFixed(2)) : 0;
-    const puntaje = promedio >= 75 ? Math.min(Math.round(promedio), 100) : Math.round((promedio / 75) * 100);
+    const materias_reprobadas = dto.materias.filter((m) => Number(m.nota || 0) < 51).length;
+    const puntaje = this.calcularPuntajeAcademicoOficial20(promedio, materias_reprobadas);
 
     let evaluador_id = 1;
     if (this.evaluador_repo?.findOne) {
@@ -1847,11 +2086,13 @@ export class EvaluacionesServicio {
       where: { becario_id: dto.becario_id, periodo_id: periodo_id_real, modulo_id: 2 },
     });
 
-    if (evaluacion && this.esEvaluacionYaEnviada(evaluacion.estado)) {
+    if (!this.puedeRegistrarNotasAcademicas(evaluacion)) {
       throw new ConflictException('El formulario ya fue enviado en este periodo');
     }
 
+    const datos_previos_notas = ((evaluacion?.datos_formulario || {}) as Record<string, any>);
     const datos_formulario = {
+      ...datos_previos_notas,
       materias: dto.materias.map((m, idx) => ({
         id: m.id || idx + 1,
         nombre: m.nombre,
@@ -1862,7 +2103,17 @@ export class EvaluacionesServicio {
         nota_original_estudiante: Number(m.nota),
       })),
       promedio_calculado: promedio,
+      promedio_academico: promedio,
+      promedio_original:
+        datos_previos_notas.promedio_original !== undefined &&
+        datos_previos_notas.promedio_original !== null &&
+        Number(datos_previos_notas.promedio_original) > 0
+          ? Number(datos_previos_notas.promedio_original)
+          : promedio,
+      materias_reprobadas,
+      puntaje_oficial_20: puntaje,
       documentos: {
+        ...(datos_previos_notas.documentos || {}),
         kardex_url: dto.archivo_kardex_url,
         kardex_nombre: dto.nombre_archivo_kardex,
         tamano_kardex: dto.tamano_archivo_kardex || null,
@@ -1874,6 +2125,12 @@ export class EvaluacionesServicio {
       },
       observaciones_estudiante: dto.observaciones || '',
       fecha_envio_estudiante: new Date().toISOString(),
+      ...(datos_previos_notas.reapertura_por_observacion === true
+        ? {
+            reapertura_por_observacion: false,
+            promedio_actualizado_en_observacion: true,
+          }
+        : {}),
     };
 
     if (!evaluacion) {
@@ -2008,26 +2265,133 @@ export class EvaluacionesServicio {
       throw new NotFoundException(`No se encontró la evaluación con ID ${evaluacion_id}`);
     }
 
-    if (dto.accion === AccionConvalidacion.OBSERVAR) {
+    const accion = dto.accion ?? AccionConvalidacion.CONVALIDAR;
+    const observaciones_admin = dto.observaciones_administracion ?? dto.observaciones;
+    const form_actual = (evaluacion.datos_formulario as Record<string, any>) || {};
+
+    if (accion === AccionConvalidacion.OBSERVAR) {
+      const motivo_observacion =
+        observaciones_admin ||
+        'Evaluación académica observada por Administración. Por favor verifica tus documentos y promedio.';
       evaluacion.estado = EstadoEvaluacion.OBSERVADO;
-      evaluacion.observaciones = dto.observaciones_administracion || 'Evaluación observada por Administración.';
-      return this.evaluacion_repo.save(evaluacion);
+      evaluacion.observaciones = motivo_observacion;
+      evaluacion.datos_formulario = {
+        ...form_actual,
+        observaciones_administracion: motivo_observacion,
+        reapertura_por_observacion: true,
+        documentos_resubidos_en_observacion: {},
+        promedio_actualizado_en_observacion: false,
+        observacion_administracion: {
+          admin_id: admin_usuario?.id ?? null,
+          admin_nombre: admin_usuario?.nombre ?? 'Administración Central',
+          fecha_observacion: new Date().toISOString(),
+          observaciones: motivo_observacion,
+        },
+      };
+
+      if (this.documento_semestral_repo && evaluacion.becario_id && evaluacion.periodo_id) {
+        await this.documento_semestral_repo.update(
+          { becario_id: evaluacion.becario_id, periodo_id: evaluacion.periodo_id },
+          { estado: EstadoDocumentoSemestral.OBSERVADO, observacion: motivo_observacion },
+        );
+      }
+
+      const observada = await this.evaluacion_repo.save(evaluacion);
+      Object.assign(observada, {
+        record_academico: observada.archivo_record_academico,
+        historial_academico: observada.archivo_historial_academico,
+      });
+
+      if (evaluacion.becario?.usuario_id && this.notificaciones_servicio) {
+        try {
+          await this.notificaciones_servicio.crear({
+            usuario_id: evaluacion.becario.usuario_id,
+            tipo: 'evaluacion_observada',
+            mensaje: `Tu evaluación académica fue observada por Administración: ${motivo_observacion}`,
+          });
+        } catch {
+          // Envío no bloqueante
+        }
+      }
+
+      this.tiempo_real_gateway?.notificarEvaluacion({
+        accion: 'academica_observada',
+        modulo_id: 2,
+        becario_id: evaluacion.becario_id,
+        evaluacion_id: evaluacion.id,
+        estado: EstadoEvaluacion.OBSERVADO,
+        observaciones: motivo_observacion,
+      });
+
+      return observada;
+    }
+
+    const promedio_previo =
+      evaluacion.promedio_academico !== null && evaluacion.promedio_academico !== undefined
+        ? Number(evaluacion.promedio_academico)
+        : Number(form_actual.promedio_academico ?? 0);
+
+    const tiene_promedio_dto =
+      dto.promedio_academico !== undefined && dto.promedio_academico !== null;
+    const tiene_reprobadas_dto =
+      dto.materias_reprobadas !== undefined && dto.materias_reprobadas !== null;
+    const hubo_edicion_administracion =
+      Boolean(form_actual.hubo_edicion_administracion) ||
+      tiene_promedio_dto ||
+      tiene_reprobadas_dto;
+
+    const promedio_final = tiene_promedio_dto
+      ? Number(Number(dto.promedio_academico).toFixed(2))
+      : promedio_previo;
+    const materias_reprobadas_final = tiene_reprobadas_dto
+      ? Math.max(0, Math.floor(Number(dto.materias_reprobadas)))
+      : Math.max(0, Math.floor(Number(form_actual.materias_reprobadas ?? 0)));
+
+    if (tiene_promedio_dto) {
+      evaluacion.promedio_academico = promedio_final;
+    }
+
+    const puntaje_oficial_20 = this.calcularPuntajeAcademicoOficial20(
+      promedio_final,
+      materias_reprobadas_final,
+    );
+
+    if (
+      tiene_promedio_dto ||
+      tiene_reprobadas_dto ||
+      evaluacion.puntaje === null ||
+      evaluacion.puntaje === undefined ||
+      Number(evaluacion.puntaje) <= 0 ||
+      Number(evaluacion.puntaje) > 20
+    ) {
+      evaluacion.puntaje = puntaje_oficial_20;
     }
 
     evaluacion.estado = EstadoEvaluacion.COMPLETADO;
-    const form_actual = (evaluacion.datos_formulario as Record<string, any>) || {};
     evaluacion.datos_formulario = {
       ...form_actual,
+      promedio_academico: promedio_final,
+      promedio_original:
+        form_actual.promedio_original !== undefined && form_actual.promedio_original !== null
+          ? Number(form_actual.promedio_original)
+          : promedio_previo,
+      materias_reprobadas: materias_reprobadas_final,
+      puntaje_oficial_20: Number(evaluacion.puntaje ?? puntaje_oficial_20),
+      hubo_edicion_administracion,
+      reapertura_por_observacion: false,
       convalidacion_administracion: {
         admin_id: admin_usuario?.id ?? null,
         admin_nombre: admin_usuario?.nombre ?? 'Administración Central',
         fecha_convalidacion: new Date().toISOString(),
-        observaciones: dto.observaciones_administracion || 'Calificaciones y documentos convalidados oficialmente.',
+        observaciones: observaciones_admin || 'Calificaciones y documentos convalidados oficialmente.',
+        promedio_academico: promedio_final,
+        materias_reprobadas: materias_reprobadas_final,
+        puntaje_oficial_20: Number(evaluacion.puntaje ?? puntaje_oficial_20),
       },
     };
 
-    if (dto.observaciones_administracion) {
-      evaluacion.observaciones = dto.observaciones_administracion;
+    if (observaciones_admin) {
+      evaluacion.observaciones = observaciones_admin;
     }
 
     if (this.documento_semestral_repo && evaluacion.becario_id && evaluacion.periodo_id) {
@@ -2041,6 +2405,8 @@ export class EvaluacionesServicio {
     Object.assign(guardada, {
       record_academico: guardada.archivo_record_academico,
       historial_academico: guardada.archivo_historial_academico,
+      materias_reprobadas: materias_reprobadas_final,
+      puntaje_oficial_20: Number(guardada.puntaje ?? puntaje_oficial_20),
     });
 
     if (evaluacion.becario?.usuario_id && this.notificaciones_servicio) {
@@ -2048,12 +2414,23 @@ export class EvaluacionesServicio {
         await this.notificaciones_servicio.crear({
           usuario_id: evaluacion.becario.usuario_id,
           tipo: 'evaluacion_pendiente',
-          mensaje: `Administración ha convalidado tu récord semestral con promedio de ${evaluacion.promedio_academico} pts.`,
+          mensaje: `Administración ha convalidado tu récord semestral con promedio de ${promedio_final} pts (${guardada.puntaje}/20 pts).`,
         });
-      } catch (e) {
-        // Envio no bloqueante
+      } catch {
+        // Envío no bloqueante
       }
     }
+
+    this.tiempo_real_gateway?.notificarEvaluacion({
+      accion: 'academica_convalidada',
+      modulo_id: 2,
+      becario_id: evaluacion.becario_id,
+      evaluacion_id: evaluacion.id,
+      promedio_academico: promedio_final,
+      materias_reprobadas: materias_reprobadas_final,
+      puntaje: guardada.puntaje,
+      estado: EstadoEvaluacion.COMPLETADO,
+    });
 
     return guardada;
   }
@@ -2122,12 +2499,49 @@ export class EvaluacionesServicio {
       }
     }
 
+    const supervisor_ids_faltantes = Array.from(
+      new Set(
+        lista
+          .filter(
+            (ev) =>
+              ev.becario?.supervisor_id &&
+              (!ev.becario.supervisor || !ev.becario.supervisor.nombre),
+          )
+          .map((ev) => Number(ev.becario.supervisor_id))
+          .filter((id) => Number.isFinite(id) && id > 0),
+      ),
+    );
+
+    const mapa_supervisores = new Map<number, Usuario>();
+    if (
+      supervisor_ids_faltantes.length > 0 &&
+      this.usuario_repo &&
+      typeof this.usuario_repo.find === 'function'
+    ) {
+      const supervisores = await this.usuario_repo.find({
+        where: { id: In(supervisor_ids_faltantes) },
+      });
+      for (const sup of supervisores || []) {
+        mapa_supervisores.set(Number(sup.id), sup);
+      }
+    }
+
     return lista.map((ev) => {
       const datos_form = ((ev.datos_formulario || {}) as Record<string, any>);
       const becario_id = Number(ev.becario_id || ev.becario?.id || 0);
       const periodo_id = Number(ev.periodo_id || ev.periodo?.id || 0);
       const docs_periodo =
         mapa_docs_por_becario_periodo.get(`${becario_id}|${periodo_id}`) || [];
+
+      if (
+        ev.becario?.supervisor_id &&
+        (!ev.becario.supervisor || !ev.becario.supervisor.nombre)
+      ) {
+        const sup_encontrado = mapa_supervisores.get(Number(ev.becario.supervisor_id));
+        if (sup_encontrado) {
+          ev.becario.supervisor = sup_encontrado;
+        }
+      }
 
       const doc_kardex = docs_periodo.find(
         (d) => d.tipo_documento === TipoDocumentoSemestral.KARDEX,
@@ -2179,18 +2593,60 @@ export class EvaluacionesServicio {
           '',
       ).trim();
 
-      const supervisor_nombre = String(
-        datos_form.supervisor_nombre ||
-          ev.becario?.supervisor?.nombre ||
-          'Envío directo',
+      const esNombreMentorValido = (valor?: unknown): boolean => {
+        if (typeof valor !== 'string') return false;
+        const limpio = valor.trim().toLowerCase();
+        return (
+          limpio.length > 0 &&
+          limpio !== 'envío directo' &&
+          limpio !== 'envio directo' &&
+          limpio !== 'sin mentor asignado'
+        );
+      };
+
+      const supervisor_nombre_real = String(
+        (esNombreMentorValido(ev.becario?.supervisor?.nombre)
+          ? ev.becario?.supervisor?.nombre
+          : '') ||
+          (esNombreMentorValido(datos_form.supervisor_nombre)
+            ? datos_form.supervisor_nombre
+            : '') ||
+          (esNombreMentorValido(datos_form.pre_evaluacion?.supervisor_nombre)
+            ? datos_form.pre_evaluacion.supervisor_nombre
+            : ''),
       ).trim();
 
-      if (ev.becario && nombre_becario) {
+      const supervisor_nombre = supervisor_nombre_real || 'Sin mentor asignado';
+      const supervisor_id_resuelto =
+        ev.becario?.supervisor?.id ?? ev.becario?.supervisor_id ?? null;
+
+      if (ev.becario) {
         const becario_mut = ev.becario as Becario & { nombre_completo?: string };
-        if (!becario_mut.nombre_completo) {
+        if (nombre_becario && !becario_mut.nombre_completo) {
           becario_mut.nombre_completo = nombre_becario;
         }
+        if (supervisor_nombre_real && (!ev.becario.supervisor || !ev.becario.supervisor.nombre)) {
+          ev.becario.supervisor = {
+            ...(ev.becario.supervisor || {}),
+            id: supervisor_id_resuelto as any,
+            nombre: supervisor_nombre_real,
+          } as Usuario;
+        }
       }
+
+      const materias_reprobadas = Math.max(
+        0,
+        Math.floor(Number(datos_form.materias_reprobadas ?? 0)),
+      );
+      const promedio_actual =
+        ev.promedio_academico !== null && ev.promedio_academico !== undefined
+          ? Number(ev.promedio_academico)
+          : Number(datos_form.promedio_academico ?? 0);
+      const puntaje_oficial_20 =
+        datos_form.puntaje_oficial_20 !== undefined &&
+        datos_form.puntaje_oficial_20 !== null
+          ? Number(datos_form.puntaje_oficial_20)
+          : this.calcularPuntajeAcademicoOficial20(promedio_actual, materias_reprobadas);
 
       ev.archivo_record_academico = url_record;
       ev.archivo_historial_academico = url_historial;
@@ -2198,6 +2654,8 @@ export class EvaluacionesServicio {
         ...datos_form,
         ...(nombre_becario ? { nombre_becario } : {}),
         supervisor_nombre,
+        materias_reprobadas,
+        puntaje_oficial_20,
         archivo_record_academico: url_record,
         archivo_historial_academico: url_historial,
         record_academico_nombre: nombre_record,
@@ -2205,6 +2663,10 @@ export class EvaluacionesServicio {
       };
 
       return Object.assign(ev, {
+        supervisor_id: supervisor_id_resuelto,
+        supervisor_nombre,
+        materias_reprobadas,
+        puntaje_oficial_20,
         record_academico: url_record,
         historial_academico: url_historial,
         record_academico_nombre: nombre_record,
@@ -2223,7 +2685,7 @@ export class EvaluacionesServicio {
 
     const evaluacion_encontrada = await this.evaluacion_repo.findOne({
       where: { becario_id: becario_id_real, periodo_id: periodo_id_real, modulo_id: 2 },
-      relations: { becario: true, periodo: true },
+      relations: { becario: { supervisor: true, usuario: true }, periodo: true },
     });
 
     let documentos: DocumentoSemestralBecario[] = [];
@@ -4623,27 +5085,34 @@ export class EvaluacionesServicio {
       }
 
       if (this.esEvaluacionYaEnviada(evaluacion.estado)) {
-        const url_record = evaluacion.archivo_record_academico;
-        const url_historial = evaluacion.archivo_historial_academico;
+        const datos_form = ((evaluacion.datos_formulario || {}) as Record<string, any>);
+        const permite_resubida_en_observacion =
+          datos_form.reapertura_por_observacion === true &&
+          !datos_form.documentos_resubidos_en_observacion?.[dto.tipo_documento];
 
-        const existe_record = Boolean(url_record)
-          ? this.almacenamiento_servicio
-            ? await this.almacenamiento_servicio.existeArchivoPorUrl(url_record)
-            : true
-          : false;
-        const existe_historial = Boolean(url_historial)
-          ? this.almacenamiento_servicio
-            ? await this.almacenamiento_servicio.existeArchivoPorUrl(url_historial)
-            : true
-          : false;
+        if (!permite_resubida_en_observacion) {
+          const url_record = evaluacion.archivo_record_academico;
+          const url_historial = evaluacion.archivo_historial_academico;
 
-        const ambos_documentos_validos = existe_record && existe_historial;
-        const mismo_documento_repetido =
-          (dto.tipo_documento === 'record_academico' && existe_record) ||
-          (dto.tipo_documento === 'historial_academico' && existe_historial);
+          const existe_record = Boolean(url_record)
+            ? this.almacenamiento_servicio
+              ? await this.almacenamiento_servicio.existeArchivoPorUrl(url_record)
+              : true
+            : false;
+          const existe_historial = Boolean(url_historial)
+            ? this.almacenamiento_servicio
+              ? await this.almacenamiento_servicio.existeArchivoPorUrl(url_historial)
+              : true
+            : false;
 
-        if (ambos_documentos_validos || mismo_documento_repetido) {
-          throw new ConflictException('El formulario ya fue enviado en este periodo');
+          const ambos_documentos_validos = existe_record && existe_historial;
+          const mismo_documento_repetido =
+            (dto.tipo_documento === 'record_academico' && existe_record) ||
+            (dto.tipo_documento === 'historial_academico' && existe_historial);
+
+          if (ambos_documentos_validos || mismo_documento_repetido) {
+            throw new ConflictException('El formulario ya fue enviado en este periodo');
+          }
         }
       }
     }
@@ -4722,6 +5191,10 @@ export class EvaluacionesServicio {
         datos_previos.historial_academico?.nombre ||
         '';
 
+    const es_reapertura_observacion =
+      evaluacion?.estado === EstadoEvaluacion.OBSERVADO ||
+      datos_previos.reapertura_por_observacion === true;
+
     const nuevos_datos_formulario = {
       ...datos_previos,
       documentos: {
@@ -4735,6 +5208,15 @@ export class EvaluacionesServicio {
       historial_academico_nombre: nombre_historial_final,
       ultimo_documento_subido: dto.tipo_documento,
       fecha_actualizacion_documentos: new Date().toISOString(),
+      ...(es_reapertura_observacion
+        ? {
+            reapertura_por_observacion: true,
+            documentos_resubidos_en_observacion: {
+              ...(datos_previos.documentos_resubidos_en_observacion || {}),
+              [dto.tipo_documento]: true,
+            },
+          }
+        : {}),
     };
 
     if (!evaluacion) {

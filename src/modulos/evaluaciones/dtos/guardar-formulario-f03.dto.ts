@@ -249,6 +249,22 @@ export class GuardarFormularioF03Dto {
   estado?: string;
 
   @ApiPropertyOptional({
+    example: 'observar',
+    description: 'Acción explícita de revisión administrativa (aprobar, revisar, observar)',
+  })
+  @IsOptional()
+  @IsString()
+  accion?: string;
+
+  @ApiPropertyOptional({
+    example: 'El PDF firmado del F-03 no incluye sello legible de la iglesia.',
+    description: 'Observaciones de administración al devolver o revisar el F-03',
+  })
+  @IsOptional()
+  @IsString()
+  observaciones_administracion?: string;
+
+  @ApiPropertyOptional({
     description: 'Indica si la evaluación F-03 fue aprobada y convalidada (true) o guardada solo como revisión (false)',
   })
   @IsOptional()

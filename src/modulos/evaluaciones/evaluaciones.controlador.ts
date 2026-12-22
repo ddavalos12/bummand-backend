@@ -106,11 +106,32 @@ export class EvaluacionesControlador {
   @Post('receptor/academica')
   @ApiOperation({
     summary: 'Receptor de autoevaluación académica (Módulo 2)',
-    description: 'Recibe promedio académico, materias, récord/historial académico y respuestas del becario.',
+    description: 'Recibe promedio académico, materias reprobadas, récord/historial académico y respuestas del becario.',
   })
   @ApiResponse({ status: 201, description: 'Autoevaluación académica procesada con éxito.', type: Evaluacion })
-  procesarReceptorAcademica(@Body() dto: ReceptorAcademicaDto): Promise<Evaluacion> {
-    return this.evaluaciones_servicio.procesarReceptorAcademica(dto);
+  procesarReceptorAcademica(
+    @Body() dto: ReceptorAcademicaDto,
+    @UsuarioActual() usuario?: Usuario,
+  ): Promise<Evaluacion> {
+    return usuario
+      ? this.evaluaciones_servicio.procesarReceptorAcademica(dto, usuario)
+      : this.evaluaciones_servicio.procesarReceptorAcademica(dto);
+  }
+
+  @Roles(Rol.BECARIO, Rol.SUPERVISOR, Rol.ADMINISTRADOR)
+  @Post('academica/registrar-notas')
+  @ApiOperation({
+    summary: 'Registrar o actualizar promedio semestral académico del becario',
+    description: 'Alias del receptor académico que permite enviar promedio y materias reprobadas tras subir documentos sin bloquear con 409.',
+  })
+  @ApiResponse({ status: 201, description: 'Promedio académico registrado con éxito.', type: Evaluacion })
+  registrarPromedioAcademico(
+    @Body() dto: ReceptorAcademicaDto,
+    @UsuarioActual() usuario?: Usuario,
+  ): Promise<Evaluacion> {
+    return usuario
+      ? this.evaluaciones_servicio.procesarReceptorAcademica(dto, usuario)
+      : this.evaluaciones_servicio.procesarReceptorAcademica(dto);
   }
 
   @Roles(Rol.BECARIO, Rol.ADMINISTRADOR)
@@ -805,15 +826,32 @@ export class EvaluacionesControlador {
   @Post('f03/becario/:becario_id')
   @ApiOperation({
     summary: 'Registrar o actualizar el Formulario F-03 por ID de becario',
-    description: 'Guarda las respuestas cualitativas, datos del pastor e iglesia local para un becario específico.',
+    description: 'Guarda las respuestas cualitativas, datos del pastor e iglesia local para un becario específico, o permite aprobar/observar desde administración.',
   })
   @ApiParam({ name: 'becario_id', description: 'Identificador del becario', type: Number, example: 1 })
   @ApiResponse({ status: 201, description: 'Formulario F-03 guardado con éxito.', type: EvaluacionPastor })
   registrarFormularioF03PorBecario(
     @Param('becario_id', ParseIntPipe) becario_id: number,
     @Body() dto: GuardarFormularioF03Dto,
+    @UsuarioActual() usuario?: Usuario,
   ): Promise<EvaluacionPastor> {
-    return this.evaluaciones_servicio.registrarFormularioF03(becario_id, { ...dto, becario_id }, true);
+    return this.evaluaciones_servicio.registrarFormularioF03(becario_id, { ...dto, becario_id }, true, usuario);
+  }
+
+  @Roles(Rol.SUPERVISOR, Rol.ADMINISTRADOR)
+  @Put('f03/becario/:becario_id')
+  @ApiOperation({
+    summary: 'Revisar, aprobar u observar el Formulario F-03 por ID de becario',
+    description: 'Permite a administración o supervisor revisar, convalidar u observar el Formulario F-03 devolviéndolo al becario.',
+  })
+  @ApiParam({ name: 'becario_id', description: 'Identificador del becario', type: Number, example: 1 })
+  @ApiResponse({ status: 200, description: 'Formulario F-03 revisado con éxito.', type: EvaluacionPastor })
+  revisarFormularioF03PorBecario(
+    @Param('becario_id', ParseIntPipe) becario_id: number,
+    @Body() dto: GuardarFormularioF03Dto,
+    @UsuarioActual() usuario?: Usuario,
+  ): Promise<EvaluacionPastor> {
+    return this.evaluaciones_servicio.registrarFormularioF03(becario_id, { ...dto, becario_id }, true, usuario);
   }
 
   @Roles(Rol.BECARIO, Rol.SUPERVISOR, Rol.ADMINISTRADOR)
@@ -853,23 +891,41 @@ export class EvaluacionesControlador {
   cambiarEstado(
     @Param('id', ParseIntPipe) id: number,
     @Body('estado') estado: EstadoEvaluacion,
+    @Body('observaciones') observaciones?: string,
   ) {
-    return this.evaluaciones_servicio.cambiarEstado(id, estado);
+    return this.evaluaciones_servicio.cambiarEstado(id, estado, observaciones);
   }
 
   @Roles(Rol.BECARIO, Rol.SUPERVISOR, Rol.ADMINISTRADOR)
   @Post(':id/formulario-f03')
   @ApiOperation({
     summary: 'Registrar o actualizar el Formulario F-03 Pastoral',
-    description: 'Guarda las respuestas cualitativas, datos del pastor e iglesia local, y opcionalmente califica la evaluación pastoral.',
+    description: 'Guarda las respuestas cualitativas, datos del pastor e iglesia local, y opcionalmente califica u observa la evaluación pastoral.',
   })
   @ApiParam({ name: 'id', description: 'Identificador de la evaluación principal (Módulo 1)', type: Number, example: 1 })
   @ApiResponse({ status: 201, description: 'Formulario F-03 guardado con éxito.', type: EvaluacionPastor })
   registrarFormularioF03(
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: GuardarFormularioF03Dto,
+    @UsuarioActual() usuario?: Usuario,
   ): Promise<EvaluacionPastor> {
-    return this.evaluaciones_servicio.registrarFormularioF03(id, dto);
+    return this.evaluaciones_servicio.registrarFormularioF03(id, dto, false, usuario);
+  }
+
+  @Roles(Rol.SUPERVISOR, Rol.ADMINISTRADOR)
+  @Put(':id/formulario-f03')
+  @ApiOperation({
+    summary: 'Revisar, aprobar u observar el Formulario F-03 Pastoral por ID de evaluación',
+    description: 'Permite a administración o supervisor actualizar, convalidar u observar el Formulario F-03.',
+  })
+  @ApiParam({ name: 'id', description: 'Identificador de la evaluación principal (Módulo 1)', type: Number, example: 1 })
+  @ApiResponse({ status: 200, description: 'Formulario F-03 actualizado con éxito.', type: EvaluacionPastor })
+  actualizarFormularioF03(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: GuardarFormularioF03Dto,
+    @UsuarioActual() usuario?: Usuario,
+  ): Promise<EvaluacionPastor> {
+    return this.evaluaciones_servicio.registrarFormularioF03(id, dto, false, usuario);
   }
 
   @Roles(Rol.BECARIO, Rol.SUPERVISOR, Rol.ADMINISTRADOR)

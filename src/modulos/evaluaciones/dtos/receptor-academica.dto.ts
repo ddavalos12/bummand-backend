@@ -3,17 +3,17 @@ import { Type } from 'class-transformer';
 import { IsNotEmpty, IsNumber, IsOptional, IsString, Max, Min } from 'class-validator';
 
 export class ReceptorAcademicaDto {
-  @ApiProperty({ example: 1, description: 'Identificador del becario evaluado' })
-  @IsNotEmpty()
+  @ApiPropertyOptional({ example: 1, description: 'Identificador del becario evaluado' })
+  @IsOptional()
   @Type(() => Number)
   @IsNumber()
-  becario_id: number;
+  becario_id?: number;
 
-  @ApiProperty({ example: 1, description: 'Identificador del periodo académico' })
-  @IsNotEmpty()
+  @ApiPropertyOptional({ example: 2, description: 'Identificador del periodo académico' })
+  @IsOptional()
   @Type(() => Number)
   @IsNumber()
-  periodo_id: number;
+  periodo_id?: number;
 
   @ApiProperty({ example: 82.5, description: 'Promedio general de calificaciones (0 - 100)' })
   @IsNotEmpty()
@@ -22,6 +22,14 @@ export class ReceptorAcademicaDto {
   @Min(0)
   @Max(100)
   promedio_academico: number;
+
+  @ApiPropertyOptional({ example: 0, description: 'Cantidad de materias reprobadas (0 - 20)' })
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(0)
+  @Max(20)
+  materias_reprobadas?: number;
 
   @ApiPropertyOptional({
     example: 'https://storage.bumand.bo/academicos/record_2026_1.pdf',
