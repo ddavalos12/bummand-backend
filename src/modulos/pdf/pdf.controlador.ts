@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, Query, Res, ParseIntPipe, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Query, Res, ParseIntPipe, UseGuards, UsePipes, ValidationPipe } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiParam, ApiQuery, ApiResponse, ApiProduces, ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
 import { PdfServicio } from './pdf.servicio';
@@ -50,6 +50,13 @@ export class PdfControlador {
   }
 
   @Post('evaluacion-f03')
+  @UsePipes(
+    new ValidationPipe({
+      whitelist: true,
+      forbidNonWhitelisted: false,
+      transform: true,
+    }),
+  )
   @ApiOperation({
     summary: 'Generar y descargar Formulario F-03 llenado en PDF (listo para firma del pastor y sello de iglesia)',
     description: 'Genera el PDF institucional del Formulario F-03 a partir de las respuestas llenadas (antes o después de enviar), con respaldo garantizado en motor puro Node sin devolver 503.',

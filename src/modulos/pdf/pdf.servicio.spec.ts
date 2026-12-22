@@ -1,10 +1,13 @@
-import { ServiceUnavailableException } from '@nestjs/common';
+import { ServiceUnavailableException, ValidationPipe } from '@nestjs/common';
 import {
   PdfServicio,
   separarNombresYApellidos,
   CATALOGO_FIRMANTES_INSTITUCIONALES,
 } from './pdf.servicio';
 import { NavegadorPdfServicio } from './navegador-pdf.servicio';
+import { ExportarF03PdfDto } from './dtos/exportar-f03-pdf.dto';
+import { GuardarFormularioF03Dto } from '../evaluaciones/dtos/guardar-formulario-f03.dto';
+import { SubirDocumentoFirmadoF03Dto } from '../evaluaciones/dtos/subir-documento-firmado-f03.dto';
 import { EstadoSolicitud } from '../pasajes/entidades/solicitud-pasaje.entidad';
 
 describe('PdfServicio - Planillas Oficiales de Donación (Refrigerio y Transporte)', () => {
@@ -1261,6 +1264,235 @@ describe('PdfServicio - Planillas Oficiales de Donación (Refrigerio y Transport
       });
       expect(res_pasajes.bufer.subarray(0, 5).toString('ascii')).toBe('%PDF-');
       expect(res_pasajes.bufer.length).toBeGreaterThan(1000);
+    });
+  });
+
+  describe('Validación estricta de DTOs F-03 (móvil + web) y configuración cloud Puppeteer', () => {
+    const payload_movil_exacto = {
+      becario_id: 2,
+      becario_nombre: 'Daniel Davalos Quiñonez',
+      becario_ci: '9107373 LP',
+      pastor_nombre: 'Pr. Juan Carlos Quispe',
+      pastor_correo: '',
+      pastor_celular: '',
+      iglesia_nombre: 'Iglesia Cristiana Central',
+      iglesia_direccion: '',
+      lider_nombre: '',
+      lider_cargo: '',
+      declara_nombre: 'Pr. Juan Carlos Quispe',
+      declara_ci: '',
+      declara_conforme: false,
+      estado: 'en_revision',
+      convalidado: false,
+      campos_formulario: {
+        periodo: 'Periodo Activo',
+        frecuencia: 'Es miembro en plena comunión',
+        compromiso: 'Sí',
+        cargo_iglesia: 'Sí',
+        cumplimiento: 'Muy bien',
+        opinion_general: '',
+        declaracion_ci: '',
+        fecha_recepcion: '2026-12-22T03:00:00.000Z',
+        lider_nombre: '',
+        lider_cargo: '',
+        frecuencia_asistencia: 'Es miembro en plena comunión',
+        demuestra_compromiso: 'Sí',
+        ocupa_cargo: 'Sí',
+        cargo_2025: '',
+        cumplimiento_cargos: 'Muy bien',
+        conviccion_llamado: '',
+        ejemplo_congregacion: '',
+        compromiso_capacitaciones: '',
+        testimonio_cristiano: '',
+        relacion_miembros: '',
+        desarrollo_nuevos_lideres: '',
+        fortalezas: '',
+        debilidades: '',
+        declara_nombre: 'Pr. Juan Carlos Quispe',
+        declara_ci: '',
+        declara_conforme: false,
+      },
+      observaciones: '',
+    };
+
+    const payload_web_exacto = {
+      becario_id: 2,
+      becario_nombre: 'Daniel Davalos Quiñonez',
+      becario_ci: '9107373 LP',
+      pastor_nombre: 'Pr. Juan Carlos Quispe',
+      pastor_correo: '',
+      pastor_celular: '',
+      iglesia_nombre: 'Iglesia Local',
+      iglesia_direccion: '',
+      lider_nombre: '',
+      lider_cargo: '',
+      puntaje: 18,
+      estado: 'pendiente',
+      observaciones: '',
+      declara_nombre: 'Pr. Juan Carlos Quispe',
+      declara_ci: '',
+      declara_conforme: false,
+      campos_formulario: {
+        lider_nombre: '',
+        lider_cargo: '',
+        frecuencia_asistencia: 'Es miembro en plena comunión',
+        demuestra_compromiso: 'Sí',
+        ocupa_cargo: 'Sí',
+        cargo_actual: 'Líder',
+        cargo_2025: 'Líder',
+        cumplimiento_cargos: 'Muy bien',
+        conviccion_llamado: '',
+        ejemplo_congregacion: '',
+        compromiso_capacitaciones: '',
+        testimonio_cristiano: '',
+        relacion_miembros: '',
+        desarrollo_nuevos_lideres: '',
+        fortalezas: '',
+        debilidades: '',
+        opinion_general: '',
+        declara_nombre: 'Pr. Juan Carlos Quispe',
+        declara_ci: '',
+        declara_conforme: false,
+        declara_aceptada: false,
+      },
+    };
+
+    it('aprueba con 0 errores en ValidationPipe estricto (forbidNonWhitelisted: true) el payload EXACTO de móvil y web en ExportarF03PdfDto y genera PDF (%PDF-)', async () => {
+      const pipe_global = new ValidationPipe({
+        whitelist: true,
+        forbidNonWhitelisted: true,
+        transform: true,
+      });
+
+      const dto_movil = (await pipe_global.transform(payload_movil_exacto, {
+        type: 'body',
+        metatype: ExportarF03PdfDto,
+      })) as ExportarF03PdfDto;
+
+      expect(dto_movil).toBeInstanceOf(ExportarF03PdfDto);
+      expect(dto_movil.convalidado).toBe(false);
+      expect(dto_movil.becario_id).toBe(2);
+
+      const dto_web = (await pipe_global.transform(payload_web_exacto, {
+        type: 'body',
+        metatype: ExportarF03PdfDto,
+      })) as ExportarF03PdfDto;
+
+      expect(dto_web).toBeInstanceOf(ExportarF03PdfDto);
+      expect(dto_web.puntaje).toBe(18);
+
+      const navegador_caido = {
+        generarPdfDesdeHtml: jest
+          .fn()
+          .mockRejectedValue(new ServiceUnavailableException('Fallback test')),
+      };
+      const servicio_f03 = new PdfServicio(
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        navegador_caido as unknown as NavegadorPdfServicio,
+      );
+
+      const resultado = await servicio_f03.generarPdfEvaluacionF03DesdeDatos(dto_movil);
+      expect(resultado.bufer.subarray(0, 5).toString('ascii')).toBe('%PDF-');
+      expect(resultado.bufer.length).toBeGreaterThan(1500);
+    });
+
+    it('aprueba con 0 errores en ValidationPipe estricto los payloads de GuardarFormularioF03Dto y SubirDocumentoFirmadoF03Dto', async () => {
+      const pipe_global = new ValidationPipe({
+        whitelist: true,
+        forbidNonWhitelisted: true,
+        transform: true,
+      });
+
+      const guardado_movil = await pipe_global.transform(payload_movil_exacto, {
+        type: 'body',
+        metatype: GuardarFormularioF03Dto,
+      });
+      expect(guardado_movil).toBeInstanceOf(GuardarFormularioF03Dto);
+
+      const guardado_web = await pipe_global.transform(
+        { ...payload_web_exacto, convalidado: true },
+        {
+          type: 'body',
+          metatype: GuardarFormularioF03Dto,
+        },
+      );
+      expect(guardado_web).toBeInstanceOf(GuardarFormularioF03Dto);
+
+      const subida_multipart = await pipe_global.transform(
+        { becario_id: '2', periodo_id: '2' },
+        {
+          type: 'body',
+          metatype: SubirDocumentoFirmadoF03Dto,
+        },
+      );
+      expect(subida_multipart).toBeInstanceOf(SubirDocumentoFirmadoF03Dto);
+      expect((subida_multipart as SubirDocumentoFirmadoF03Dto).becario_id).toBe(2);
+    });
+
+    it('NavegadorPdfServicio en modo cloud invoca el setter setGraphicsMode=false de @sparticuz/chromium y lanza puppeteer-core con headless shell sin --disable-gpu', async () => {
+      const prev_mode = process.env.PUPPETEER_MODE;
+      const prev_pack = process.env.PUPPETEER_CHROMIUM_PACK_URL;
+      const prev_exec = process.env.PUPPETEER_EXECUTABLE_PATH;
+
+      process.env.PUPPETEER_MODE = 'cloud';
+      delete process.env.PUPPETEER_CHROMIUM_PACK_URL;
+      delete process.env.PUPPETEER_EXECUTABLE_PATH;
+
+      const valor_graficos = { llamado: false, valor: true };
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const chromium_mock = require('@sparticuz/chromium').default || require('@sparticuz/chromium');
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const puppeteer_mock = require('puppeteer-core').default || require('puppeteer-core');
+      const descriptor_previo = Object.getOwnPropertyDescriptor(chromium_mock, 'setGraphicsMode');
+
+      Object.defineProperty(chromium_mock, 'setGraphicsMode', {
+        configurable: true,
+        set(v: boolean) {
+          valor_graficos.llamado = true;
+          valor_graficos.valor = v;
+        },
+      });
+      puppeteer_mock.launch.mockClear();
+
+      try {
+        const navegador_pdf = new NavegadorPdfServicio();
+        await navegador_pdf.generarPdfDesdeHtml('<html><body>Vercel Puppeteer OK</body></html>');
+
+        expect(valor_graficos.llamado).toBe(true);
+        expect(valor_graficos.valor).toBe(false);
+        expect(puppeteer_mock.launch).toHaveBeenCalledWith(
+          expect.objectContaining({
+            executablePath: '/usr/bin/chromium',
+            headless: 'shell',
+            defaultViewport: expect.objectContaining({ width: 1280, height: 1024 }),
+            timeout: 20000,
+          }),
+        );
+        const opciones_llamada = puppeteer_mock.launch.mock.calls[0][0] as { args: string[] };
+        expect(opciones_llamada.args).toContain('--no-sandbox');
+        expect(opciones_llamada.args).toContain('--disable-dev-shm-usage');
+        expect(opciones_llamada.args).not.toContain('--disable-gpu');
+      } finally {
+        if (descriptor_previo) {
+          Object.defineProperty(chromium_mock, 'setGraphicsMode', descriptor_previo);
+        } else {
+          delete chromium_mock.setGraphicsMode;
+        }
+        if (prev_mode === undefined) delete process.env.PUPPETEER_MODE;
+        else process.env.PUPPETEER_MODE = prev_mode;
+        if (prev_pack === undefined) delete process.env.PUPPETEER_CHROMIUM_PACK_URL;
+        else process.env.PUPPETEER_CHROMIUM_PACK_URL = prev_pack;
+        if (prev_exec === undefined) delete process.env.PUPPETEER_EXECUTABLE_PATH;
+        else process.env.PUPPETEER_EXECUTABLE_PATH = prev_exec;
+      }
     });
   });
 });

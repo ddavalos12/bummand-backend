@@ -166,6 +166,10 @@ export class GuardarFormularioF03Dto {
 
   @IsOptional()
   @IsString()
+  cargo_actual?: string;
+
+  @IsOptional()
+  @IsString()
   cumplimiento?: string;
 
   @IsOptional()
@@ -231,6 +235,10 @@ export class GuardarFormularioF03Dto {
   @IsOptional()
   @IsBoolean()
   declara_conforme?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  declara_aceptada?: boolean;
 
   @IsOptional()
   @IsString()

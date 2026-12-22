@@ -85,7 +85,20 @@ export class NavegadorPdfServicio {
         try {
           return await trabajo(navegador);
         } finally {
-          await navegador.close().catch(() => {});
+          let temporizador: ReturnType<typeof setTimeout> | undefined;
+          try {
+            await Promise.race([
+              navegador.close().catch(() => {}),
+              new Promise<void>((resolver) => {
+                temporizador = setTimeout(resolver, 3000);
+                temporizador.unref?.();
+              }),
+            ]);
+          } finally {
+            if (temporizador) {
+              clearTimeout(temporizador);
+            }
+          }
         }
       });
 
@@ -101,8 +114,9 @@ export class NavegadorPdfServicio {
     html: string,
     opciones?: OpcionesGeneracionPdf,
   ): Promise<Buffer> {
-    const tiempo_limite = opciones?.timeout_ms ?? 120000;
     const modo_actual = this.obtenerModoActual();
+    const tiempo_limite =
+      opciones?.timeout_ms ?? (modo_actual === 'cloud' ? 25000 : 120000);
     const bloquear_externos = this.debeBloquearRecursosExternos(modo_actual);
 
     try {
@@ -249,8 +263,20 @@ export class NavegadorPdfServicio {
   private async lanzarNavegadorCloud(): Promise<Browser> {
     const cliente_puppeteer = this.obtenerClientePuppeteerCore();
     const cliente_chromium = await this.obtenerClienteChromium();
-    if (typeof cliente_chromium.setGraphicsMode === 'boolean') {
-      cliente_chromium.setGraphicsMode = false;
+
+    const descriptor_graficos = Object.getOwnPropertyDescriptor(
+      cliente_chromium,
+      'setGraphicsMode',
+    );
+    if (
+      descriptor_graficos?.set ||
+      typeof cliente_chromium.setGraphicsMode === 'boolean'
+    ) {
+      try {
+        cliente_chromium.setGraphicsMode = false;
+      } catch {
+        // Ignorar si un entorno de prueba congela el mock
+      }
     }
 
     const ruta_override = (process.env.PUPPETEER_EXECUTABLE_PATH || '').trim();
@@ -267,17 +293,28 @@ export class NavegadorPdfServicio {
         : await cliente_chromium.executablePath();
     }
 
+    const argumentos_cloud_seguridad = [
+      '--no-sandbox',
+      '--disable-setuid-sandbox',
+      '--disable-dev-shm-usage',
+    ];
     const argumentos_deduplicados = Array.from(
       new Set([
         ...(cliente_chromium.args || []),
-        ...ARGUMENTOS_BASE_SEGURIDAD,
+        ...argumentos_cloud_seguridad,
       ]),
     );
 
     return cliente_puppeteer.launch({
       args: argumentos_deduplicados,
+      defaultViewport: {
+        width: 1280,
+        height: 1024,
+        deviceScaleFactor: 1,
+      },
       executablePath: ruta_ejecutable,
       headless: cliente_chromium.headless ?? 'shell',
+      timeout: 20000,
     });
   }
 

@@ -671,7 +671,7 @@ export class PdfServicio {
       puntaje: dto.puntaje ?? null,
       observaciones: dto.observaciones || '',
       declara_nombre: dto.declara_nombre,
-      declara_ci: dto.declara_ci,
+      declara_ci: dto.declara_ci || dto.declaracion_ci,
       declara_conforme: dto.declara_conforme ?? dto.declara_aceptada,
       detalle_pastor: {
         pastor_nombre: dto.pastor_nombre,
@@ -680,11 +680,14 @@ export class PdfServicio {
         iglesia_nombre: dto.iglesia_nombre,
         iglesia_direccion: dto.iglesia_direccion,
         campos_formulario: {
+          ...(dto.respuestas || {}),
           ...(dto.campos_formulario || {}),
           ...(dto.lider_nombre ? { lider_nombre: dto.lider_nombre } : {}),
           ...(dto.lider_cargo ? { lider_cargo: dto.lider_cargo } : {}),
           ...(dto.declara_nombre ? { declara_nombre: dto.declara_nombre } : {}),
-          ...(dto.declara_ci ? { declara_ci: dto.declara_ci } : {}),
+          ...(dto.declara_ci || dto.declaracion_ci
+            ? { declara_ci: dto.declara_ci || dto.declaracion_ci }
+            : {}),
           ...(dto.declara_conforme !== undefined
             ? { declara_conforme: dto.declara_conforme }
             : {}),

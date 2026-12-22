@@ -668,8 +668,8 @@ export class EvaluacionesServicio {
       campos_extra.demuestra_compromiso = dto.demuestra_compromiso || dto.compromiso;
     }
     if (dto.ocupa_cargo) campos_extra.ocupa_cargo = dto.ocupa_cargo;
-    if (dto.cargo_iglesia || dto.cargo_2025) {
-      campos_extra.cargo_2025 = dto.cargo_2025 || dto.cargo_iglesia;
+    if (dto.cargo_iglesia || dto.cargo_2025 || dto.cargo_actual) {
+      campos_extra.cargo_2025 = dto.cargo_2025 || dto.cargo_actual || dto.cargo_iglesia;
     }
     if (dto.cumplimiento || dto.cumplimiento_cargos) {
       campos_extra.cumplimiento_cargos = dto.cumplimiento_cargos || dto.cumplimiento;
@@ -689,7 +689,9 @@ export class EvaluacionesServicio {
     if (dto.declaracion_ci || dto.declara_ci) {
       campos_extra.declara_ci = dto.declara_ci || dto.declaracion_ci;
     }
-    if (dto.declara_conforme !== undefined) campos_extra.declara_conforme = dto.declara_conforme;
+    if (dto.declara_conforme !== undefined || dto.declara_aceptada !== undefined) {
+      campos_extra.declara_conforme = dto.declara_conforme ?? dto.declara_aceptada;
+    }
     if (dto.fecha_recepcion) campos_extra.fecha_recepcion = dto.fecha_recepcion;
 
     const solicita_solo_revision =

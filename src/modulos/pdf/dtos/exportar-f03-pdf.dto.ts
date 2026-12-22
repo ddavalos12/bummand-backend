@@ -30,6 +30,12 @@ export class ExportarF03PdfDto {
   @IsString()
   periodo?: string;
 
+  @ApiPropertyOptional({ example: 2, description: 'ID del periodo de evaluación' })
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  periodo_id?: number;
+
   @ApiPropertyOptional({ example: 'Pr. Juan Carlos Quispe' })
   @IsOptional()
   @IsString()
@@ -76,6 +82,14 @@ export class ExportarF03PdfDto {
   @IsString()
   estado?: string;
 
+  @ApiPropertyOptional({
+    example: false,
+    description: 'Indica si la evaluación F-03 fue convalidada (true) o está en revisión/borrador (false)',
+  })
+  @IsOptional()
+  @IsBoolean()
+  convalidado?: boolean;
+
   @ApiPropertyOptional({ example: 'Excelente testimonio y compromiso.' })
   @IsOptional()
   @IsString()
@@ -86,19 +100,38 @@ export class ExportarF03PdfDto {
   @IsObject()
   campos_formulario?: Record<string, unknown>;
 
+  @ApiPropertyOptional({ description: 'Alias de respuestas del formulario F-03' })
+  @IsOptional()
+  @IsObject()
+  respuestas?: Record<string, unknown>;
+
+  @ApiPropertyOptional({ example: 'Pr. Juan Carlos Quispe' })
   @IsOptional()
   @IsString()
   declara_nombre?: string;
 
+  @ApiPropertyOptional({ example: '4567891 LP' })
   @IsOptional()
   @IsString()
   declara_ci?: string;
 
+  @ApiPropertyOptional({ example: '4567891 LP' })
+  @IsOptional()
+  @IsString()
+  declaracion_ci?: string;
+
+  @ApiPropertyOptional({ example: true })
   @IsOptional()
   @IsBoolean()
   declara_conforme?: boolean;
 
+  @ApiPropertyOptional({ example: true })
   @IsOptional()
   @IsBoolean()
   declara_aceptada?: boolean;
+
+  @ApiPropertyOptional({ example: '2026-12-22T03:00:00.000Z' })
+  @IsOptional()
+  @IsString()
+  fecha_recepcion?: string;
 }
