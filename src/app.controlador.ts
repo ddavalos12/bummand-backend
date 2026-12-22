@@ -3,6 +3,7 @@ import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { AppServicio } from './app.servicio';
 import { AlmacenamientoServicio } from './modulos/almacenamiento/almacenamiento.servicio';
 import { obtenerEstadoRespaldoR2 } from './modulos/almacenamiento/configuracion-r2-respaldo';
+import { obtenerDiagnosticoPuppeteer } from './modulos/pdf/navegador-pdf.servicio';
 
 @ApiTags('Sistema')
 @Controller()
@@ -39,17 +40,8 @@ export class AppControlador {
     description: 'Diagnóstico operativo del sistema.',
   })
   obtenerEstadoSalud() {
-    const modo_puppeteer_env = (process.env.PUPPETEER_MODE || '')
-      .trim()
-      .toLowerCase();
-    const modo_puppeteer =
-      modo_puppeteer_env === 'cloud' || modo_puppeteer_env === 'nube'
-        ? 'cloud'
-        : modo_puppeteer_env === 'local' || modo_puppeteer_env === 'desktop'
-          ? 'local'
-          : process.env.VERCEL === '1'
-            ? 'cloud'
-            : 'local';
+    const diagnostico_puppeteer = obtenerDiagnosticoPuppeteer();
+    const modo_puppeteer = diagnostico_puppeteer.modo_puppeteer;
 
     const modo_almacenamiento =
       this.almacenamiento_servicio?.obtenerModoActual() ??
@@ -68,6 +60,8 @@ export class AppControlador {
       servicio: 'bumand-backend',
       entorno: process.env.VERCEL === '1' ? 'vercel' : 'local',
       modo_puppeteer,
+      chromium_bin_detectado: diagnostico_puppeteer.chromium_bin_detectado,
+      ultimo_error_puppeteer: diagnostico_puppeteer.ultimo_error_puppeteer,
       modo_almacenamiento,
       bucket_r2,
       respaldo_r2_aplicado,

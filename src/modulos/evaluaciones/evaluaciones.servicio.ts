@@ -2058,11 +2058,170 @@ export class EvaluacionesServicio {
     return guardada;
   }
 
+  private seleccionarUrlAcademicaPrioritaria(
+    candidatas: Array<string | null | undefined>,
+  ): string | null {
+    const validas = candidatas
+      .map((u) => (typeof u === 'string' ? u.trim() : ''))
+      .filter(Boolean);
+    if (validas.length === 0) return null;
+
+    const url_remota = validas.find((u) => /^https?:\/\//i.test(u));
+    return url_remota || validas[0];
+  }
+
+  private extraerNombreArchivoDesdeUrl(
+    url?: string | null,
+    respaldo = 'documento.pdf',
+  ): string {
+    if (!url || !url.trim()) return '';
+    try {
+      const sin_query = url.split('?')[0].split('#')[0];
+      const segmento = sin_query.split('/').pop() || '';
+      const decodificado = segmento ? decodeURIComponent(segmento).trim() : '';
+      return decodificado || respaldo;
+    } catch {
+      return respaldo;
+    }
+  }
+
+  private async enriquecerEvaluacionesAcademicasBandeja(
+    lista: Evaluacion[],
+  ): Promise<Evaluacion[]> {
+    if (!Array.isArray(lista) || lista.length === 0) {
+      return [];
+    }
+
+    const becario_ids = Array.from(
+      new Set(
+        lista
+          .map((ev) => Number(ev.becario_id || ev.becario?.id || 0))
+          .filter((id) => Number.isFinite(id) && id > 0),
+      ),
+    );
+
+    const mapa_docs_por_becario_periodo = new Map<
+      string,
+      DocumentoSemestralBecario[]
+    >();
+
+    if (
+      becario_ids.length > 0 &&
+      this.documento_semestral_repo &&
+      typeof this.documento_semestral_repo.find === 'function'
+    ) {
+      const docs = await this.documento_semestral_repo.find({
+        where: { becario_id: In(becario_ids) },
+        order: { created_at: 'DESC' },
+      });
+      for (const doc of docs || []) {
+        const clave = `${doc.becario_id}|${doc.periodo_id}`;
+        const existentes = mapa_docs_por_becario_periodo.get(clave) || [];
+        existentes.push(doc);
+        mapa_docs_por_becario_periodo.set(clave, existentes);
+      }
+    }
+
+    return lista.map((ev) => {
+      const datos_form = ((ev.datos_formulario || {}) as Record<string, any>);
+      const becario_id = Number(ev.becario_id || ev.becario?.id || 0);
+      const periodo_id = Number(ev.periodo_id || ev.periodo?.id || 0);
+      const docs_periodo =
+        mapa_docs_por_becario_periodo.get(`${becario_id}|${periodo_id}`) || [];
+
+      const doc_kardex = docs_periodo.find(
+        (d) => d.tipo_documento === TipoDocumentoSemestral.KARDEX,
+      );
+      const doc_historial = docs_periodo.find(
+        (d) => d.tipo_documento === TipoDocumentoSemestral.PROGRAMACION_NUEVA,
+      );
+
+      const url_record = this.seleccionarUrlAcademicaPrioritaria([
+        ev.archivo_record_academico,
+        datos_form.documentos?.record_academico?.url,
+        datos_form.record_academico?.url,
+        datos_form.archivo_record_academico,
+        doc_kardex?.url_archivo,
+      ]);
+
+      const url_historial = this.seleccionarUrlAcademicaPrioritaria([
+        ev.archivo_historial_academico,
+        datos_form.documentos?.historial_academico?.url,
+        datos_form.historial_academico?.url,
+        datos_form.archivo_historial_academico,
+        doc_historial?.url_archivo,
+      ]);
+
+      const nombre_record = url_record
+        ? String(
+            datos_form.record_academico_nombre ||
+              datos_form.documentos?.record_academico?.nombre ||
+              datos_form.record_academico?.nombre ||
+              doc_kardex?.nombre_archivo ||
+              this.extraerNombreArchivoDesdeUrl(url_record, 'Record_Academico.pdf'),
+          ).trim()
+        : '';
+
+      const nombre_historial = url_historial
+        ? String(
+            datos_form.historial_academico_nombre ||
+              datos_form.documentos?.historial_academico?.nombre ||
+              datos_form.historial_academico?.nombre ||
+              doc_historial?.nombre_archivo ||
+              this.extraerNombreArchivoDesdeUrl(url_historial, 'Historial_Academico.pdf'),
+          ).trim()
+        : '';
+
+      const nombre_becario = String(
+        ev.becario?.usuario?.nombre ||
+          ev.becario?.nombre ||
+          datos_form.nombre_becario ||
+          '',
+      ).trim();
+
+      const supervisor_nombre = String(
+        datos_form.supervisor_nombre ||
+          ev.becario?.supervisor?.nombre ||
+          'Envío directo',
+      ).trim();
+
+      if (ev.becario && nombre_becario) {
+        const becario_mut = ev.becario as Becario & { nombre_completo?: string };
+        if (!becario_mut.nombre_completo) {
+          becario_mut.nombre_completo = nombre_becario;
+        }
+      }
+
+      ev.archivo_record_academico = url_record;
+      ev.archivo_historial_academico = url_historial;
+      ev.datos_formulario = {
+        ...datos_form,
+        ...(nombre_becario ? { nombre_becario } : {}),
+        supervisor_nombre,
+        archivo_record_academico: url_record,
+        archivo_historial_academico: url_historial,
+        record_academico_nombre: nombre_record,
+        historial_academico_nombre: nombre_historial,
+      };
+
+      return Object.assign(ev, {
+        record_academico: url_record,
+        historial_academico: url_historial,
+        record_academico_nombre: nombre_record,
+        historial_academico_nombre: nombre_historial,
+        tiene_record_academico: Boolean(url_record),
+        tiene_historial_academico: Boolean(url_historial),
+        tiene_documentos_recibidos: Boolean(url_record || url_historial),
+        documentos_completos: Boolean(url_record && url_historial),
+      });
+    });
+  }
+
   async obtenerEvaluacionAcademicaBecario(becario_id: number, periodo_id: number) {
     const becario_id_real = await this.resolverBecarioIdParaConsulta(becario_id);
     const periodo_id_real = await this.resolverPeriodoIdReal(periodo_id);
 
-    const evaluacion = await this.evaluacion_repo.findOne({
+    const evaluacion_encontrada = await this.evaluacion_repo.findOne({
       where: { becario_id: becario_id_real, periodo_id: periodo_id_real, modulo_id: 2 },
       relations: { becario: true, periodo: true },
     });
@@ -2074,6 +2233,10 @@ export class EvaluacionesServicio {
         order: { created_at: 'ASC' },
       });
     }
+
+    const evaluacion = evaluacion_encontrada
+      ? (await this.enriquecerEvaluacionesAcademicasBandeja([evaluacion_encontrada]))[0]
+      : null;
 
     return {
       becario_id: becario_id_real,
@@ -2109,15 +2272,38 @@ export class EvaluacionesServicio {
     const query = this.evaluacion_repo
       .createQueryBuilder('evaluacion')
       .leftJoinAndSelect('evaluacion.becario', 'becario')
+      .leftJoinAndSelect('becario.usuario', 'usuario_becario')
+      .leftJoinAndSelect('becario.supervisor', 'supervisor_becario')
       .leftJoinAndSelect('evaluacion.periodo', 'periodo')
       .where('evaluacion.becario_id IN (:...becario_ids)', { becario_ids })
       .andWhere('evaluacion.modulo_id = 2');
 
-    if (periodo_id) {
-      query.andWhere('evaluacion.periodo_id = :periodo_id', { periodo_id });
+    let periodo_objetivo_id = periodo_id;
+    if (!periodo_objetivo_id) {
+      const periodo_abierto = await this.obtenerPeriodoAbiertoVigente();
+      if (periodo_abierto?.id) {
+        periodo_objetivo_id = periodo_abierto.id;
+      }
     }
 
-    return query.orderBy('evaluacion.created_at', 'DESC').getMany();
+    if (periodo_objetivo_id) {
+      query.andWhere('evaluacion.periodo_id = :periodo_id', {
+        periodo_id: periodo_objetivo_id,
+      });
+    }
+
+    const lista = await query.orderBy('evaluacion.created_at', 'DESC').getMany();
+    const lista_filtrada =
+      periodo_id === 1
+        ? lista
+        : lista.filter(
+            (ev) =>
+              !esPeriodoSemestreIOculto(
+                ev.periodo || (ev.periodo_id ? { id: ev.periodo_id } : null),
+              ),
+          );
+
+    return this.enriquecerEvaluacionesAcademicasBandeja(lista_filtrada);
   }
 
   async obtenerPendientesAdministracion(periodo_id?: number, usuario?: Usuario) {
@@ -2127,6 +2313,8 @@ export class EvaluacionesServicio {
     const query = this.evaluacion_repo
       .createQueryBuilder('evaluacion')
       .leftJoinAndSelect('evaluacion.becario', 'becario')
+      .leftJoinAndSelect('becario.usuario', 'usuario_becario')
+      .leftJoinAndSelect('becario.supervisor', 'supervisor_becario')
       .leftJoinAndSelect('evaluacion.periodo', 'periodo')
       .where('evaluacion.modulo_id = 2')
       .andWhere('evaluacion.estado IN (:...estados)', {
@@ -2140,17 +2328,98 @@ export class EvaluacionesServicio {
         ],
       });
 
-    if (periodo_id) {
-      query.andWhere('evaluacion.periodo_id = :periodo_id', { periodo_id });
+    let periodo_objetivo_id = periodo_id;
+    if (!periodo_objetivo_id) {
+      const periodo_abierto = await this.obtenerPeriodoAbiertoVigente();
+      if (periodo_abierto?.id) {
+        periodo_objetivo_id = periodo_abierto.id;
+      }
+    }
+
+    if (periodo_objetivo_id) {
+      query.andWhere('evaluacion.periodo_id = :periodo_id', {
+        periodo_id: periodo_objetivo_id,
+      });
     }
 
     const lista = await query.orderBy('evaluacion.created_at', 'DESC').getMany();
-    return lista.map((ev) =>
-      Object.assign(ev, {
-        record_academico: ev.archivo_record_academico,
-        historial_academico: ev.archivo_historial_academico,
-      }),
+    const lista_filtrada =
+      periodo_id === 1
+        ? lista
+        : lista.filter(
+            (ev) =>
+              !esPeriodoSemestreIOculto(
+                ev.periodo || (ev.periodo_id ? { id: ev.periodo_id } : null),
+              ),
+          );
+
+    return this.enriquecerEvaluacionesAcademicasBandeja(lista_filtrada);
+  }
+
+  async obtenerResumenDocumentosAcademicos(
+    periodo_id?: number,
+    usuario?: Usuario,
+  ) {
+    const registros = await this.obtenerPendientesAdministracion(
+      periodo_id,
+      usuario,
     );
+
+    const becarios_con_documentos = new Set<number>();
+    const becarios_completos = new Set<number>();
+    const becarios_con_record = new Set<number>();
+    const becarios_con_historial = new Set<number>();
+
+    for (const ev of registros) {
+      const b_id = Number(ev.becario_id || ev.becario?.id || ev.id);
+      const tiene_rec = Boolean(ev.archivo_record_academico);
+      const tiene_hist = Boolean(ev.archivo_historial_academico);
+      if (tiene_rec) becarios_con_record.add(b_id);
+      if (tiene_hist) becarios_con_historial.add(b_id);
+      if (tiene_rec || tiene_hist) becarios_con_documentos.add(b_id);
+      if (tiene_rec && tiene_hist) becarios_completos.add(b_id);
+    }
+
+    let total_becarios = 0;
+    if (esRolMentor(usuario?.rol) && usuario?.id) {
+      const designados =
+        (await obtenerBecariosDesignadosMentor(
+          this.becario_repo,
+          usuario,
+          usuario.id,
+          this.usuario_repo,
+        )) || [];
+      total_becarios = designados.length;
+    } else if (this.becario_repo && typeof this.becario_repo.count === 'function') {
+      total_becarios = await this.becario_repo.count();
+    } else if (this.becario_repo && typeof this.becario_repo.find === 'function') {
+      const todos = await this.becario_repo.find();
+      total_becarios = Array.isArray(todos) ? todos.length : 0;
+    }
+
+    const periodo_abierto = periodo_id
+      ? await this.periodo_repo?.findOne?.({ where: { id: periodo_id } })
+      : await this.obtenerPeriodoAbiertoVigente();
+
+    return {
+      periodo_id: periodo_abierto?.id ?? periodo_id ?? 2,
+      periodo_nombre: periodo_abierto?.nombre ?? 'Semestre II - 2026',
+      total_becarios,
+      documentos_recibidos: becarios_con_documentos.size,
+      expedientes_completos: becarios_completos.size,
+      expedientes_con_record: becarios_con_record.size,
+      expedientes_con_historial: becarios_con_historial.size,
+      pendientes_convalidacion: registros.filter(
+        (r) =>
+          r.estado === EstadoEvaluacion.EN_REVISION_ADMINISTRACION ||
+          r.estado === EstadoEvaluacion.EN_REVISION_SUPERVISOR ||
+          r.estado === EstadoEvaluacion.PRE_EVALUADO,
+      ).length,
+      convalidados: registros.filter(
+        (r) => r.estado === EstadoEvaluacion.COMPLETADO,
+      ).length,
+      registros,
+    };
   }
 
   async obtenerCuestionarioBienestar(): Promise<PreguntaBienestar[]> {
@@ -4433,13 +4702,37 @@ export class EvaluacionesServicio {
       subido_por_usuario_id: usuario.id,
     };
 
+    const es_record = dto.tipo_documento === 'record_academico';
+    const url_record_final = es_record
+      ? archivo_url
+      : evaluacion?.archivo_record_academico ?? datos_previos.archivo_record_academico ?? null;
+    const url_historial_final = !es_record
+      ? archivo_url
+      : evaluacion?.archivo_historial_academico ?? datos_previos.archivo_historial_academico ?? null;
+    const nombre_record_final = es_record
+      ? archivo_nombre
+      : datos_previos.record_academico_nombre ||
+        datos_previos.documentos?.record_academico?.nombre ||
+        datos_previos.record_academico?.nombre ||
+        '';
+    const nombre_historial_final = !es_record
+      ? archivo_nombre
+      : datos_previos.historial_academico_nombre ||
+        datos_previos.documentos?.historial_academico?.nombre ||
+        datos_previos.historial_academico?.nombre ||
+        '';
+
     const nuevos_datos_formulario = {
       ...datos_previos,
       documentos: {
         ...(datos_previos.documentos || {}),
-        [dto.tipo_documento === 'record_academico' ? 'record_academico' : 'historial_academico']: metadata_documento,
+        [es_record ? 'record_academico' : 'historial_academico']: metadata_documento,
       },
       [dto.tipo_documento]: metadata_documento,
+      archivo_record_academico: url_record_final,
+      archivo_historial_academico: url_historial_final,
+      record_academico_nombre: nombre_record_final,
+      historial_academico_nombre: nombre_historial_final,
       ultimo_documento_subido: dto.tipo_documento,
       fecha_actualizacion_documentos: new Date().toISOString(),
     };

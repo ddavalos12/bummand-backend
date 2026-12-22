@@ -1383,5 +1383,145 @@ describe('EvaluacionesServicio', () => {
         '/uploads/academicos/perdido.jpg',
       );
     });
+
+    it('obtenerPendientesAdministracion excluye Semestre I cerrado, prioriza URLs R2 del propio periodo y completa record_academico_nombre e historial_academico_nombre', async () => {
+      periodo_repo.find.mockResolvedValue([
+        { id: 2, nombre: 'Semestre II - 2026', estado: EstadoPeriodo.ABIERTO },
+      ]);
+      const mockQueryBuilder: any = {
+        leftJoinAndSelect: jest.fn().mockReturnThis(),
+        where: jest.fn().mockReturnThis(),
+        andWhere: jest.fn().mockReturnThis(),
+        orderBy: jest.fn().mockReturnThis(),
+        getMany: jest.fn().mockResolvedValue([
+          {
+            id: 5,
+            becario_id: 2,
+            periodo_id: 1,
+            modulo_id: 2,
+            estado: EstadoEvaluacion.EN_REVISION_ADMINISTRACION,
+            archivo_record_academico: '/uploads/academicos/academico-1797273058993-789307885.jpg',
+            archivo_historial_academico: '/uploads/academicos/viejo.pdf',
+            periodo: { id: 1, nombre: 'Semestre I - 2026', estado: EstadoPeriodo.CERRADO },
+            becario: { id: 2, nombre: 'Daniel Davalos Quiñonez' },
+            datos_formulario: {},
+          },
+          {
+            id: 7,
+            becario_id: 2,
+            periodo_id: 2,
+            modulo_id: 2,
+            estado: EstadoEvaluacion.EN_REVISION_ADMINISTRACION,
+            archivo_record_academico: 'https://pub-r2.dev/academicos/record-sem2.pdf',
+            archivo_historial_academico: 'https://pub-r2.dev/academicos/historial-sem2.pdf',
+            periodo: { id: 2, nombre: 'Semestre II - 2026', estado: EstadoPeriodo.ABIERTO },
+            becario: {
+              id: 2,
+              ci: '9107373 LP',
+              usuario: { nombre: 'Daniel Davalos Quiñonez' },
+              supervisor: { nombre: 'Franz Raul Salazar Vasquez' },
+            },
+            datos_formulario: {
+              documentos: {
+                record_academico: {
+                  url: 'https://pub-r2.dev/academicos/record-sem2.pdf',
+                  nombre: 'Record_Semestre_II.pdf',
+                },
+                historial_academico: {
+                  url: 'https://pub-r2.dev/academicos/historial-sem2.pdf',
+                  nombre: 'Historial_Semestre_II.pdf',
+                },
+              },
+            },
+          },
+        ]),
+      };
+      evaluacion_repo.createQueryBuilder = jest.fn().mockReturnValue(mockQueryBuilder);
+      documento_semestral_repo.find.mockResolvedValue([
+        {
+          id: 1,
+          becario_id: 2,
+          periodo_id: 1,
+          tipo_documento: 'kardex',
+          url_archivo: '/uploads/academicos/academico-1797273058993-789307885.jpg',
+          nombre_archivo: 'IMG-20261214.jpg',
+        },
+        {
+          id: 3,
+          becario_id: 2,
+          periodo_id: 2,
+          tipo_documento: 'kardex',
+          url_archivo: 'https://pub-r2.dev/academicos/record-sem2.pdf',
+          nombre_archivo: 'Record_Semestre_II.pdf',
+        },
+        {
+          id: 4,
+          becario_id: 2,
+          periodo_id: 2,
+          tipo_documento: 'programacion_nueva',
+          url_archivo: 'https://pub-r2.dev/academicos/historial-sem2.pdf',
+          nombre_archivo: 'Historial_Semestre_II.pdf',
+        },
+      ]);
+      becario_repo.count = jest.fn().mockResolvedValue(23);
+
+      const lista = await servicio.obtenerPendientesAdministracion();
+
+      expect(lista).toHaveLength(1);
+      expect(lista[0].id).toBe(7);
+      expect(lista[0].periodo_id).toBe(2);
+      expect(lista[0].archivo_record_academico).toBe('https://pub-r2.dev/academicos/record-sem2.pdf');
+      expect(lista[0].archivo_historial_academico).toBe('https://pub-r2.dev/academicos/historial-sem2.pdf');
+      expect((lista[0].datos_formulario as any).record_academico_nombre).toBe('Record_Semestre_II.pdf');
+      expect((lista[0].datos_formulario as any).historial_academico_nombre).toBe('Historial_Semestre_II.pdf');
+      expect((lista[0].becario as any).nombre_completo).toBe('Daniel Davalos Quiñonez');
+      expect((lista[0] as any).documentos_completos).toBe(true);
+
+      const resumen = await servicio.obtenerResumenDocumentosAcademicos();
+      expect(resumen.periodo_id).toBe(2);
+      expect(resumen.total_becarios).toBe(23);
+      expect(resumen.documentos_recibidos).toBe(1);
+      expect(resumen.expedientes_completos).toBe(1);
+      expect(resumen.pendientes_convalidacion).toBe(1);
+      expect(resumen.registros).toHaveLength(1);
+    });
+
+    it('subirDocumentoAcademico guarda record_academico_nombre e historial_academico_nombre en datos_formulario sin sobrescribir el documento hermano', async () => {
+      const becario_usuario = { id: 2, rol: Rol.BECARIO } as any;
+      becario_repo.findOne.mockResolvedValue({ id: 2, usuario_id: 2 });
+      periodo_repo.find.mockResolvedValue([
+        { id: 2, nombre: 'Semestre II - 2026', estado: EstadoPeriodo.ABIERTO },
+      ]);
+      evaluacion_repo.findOne.mockResolvedValue({
+        id: 7,
+        becario_id: 2,
+        periodo_id: 2,
+        modulo_id: 2,
+        estado: EstadoEvaluacion.EN_REVISION_ADMINISTRACION,
+        archivo_record_academico: 'https://pub-r2.dev/academicos/rec.pdf',
+        archivo_historial_academico: null,
+        datos_formulario: {
+          record_academico_nombre: 'Record_Oficial.pdf',
+          archivo_record_academico: 'https://pub-r2.dev/academicos/rec.pdf',
+        },
+      });
+      evaluacion_repo.save.mockImplementation((e: any) => Promise.resolve(e));
+
+      const guardada = await servicio.subirDocumentoAcademico(
+        { periodo_id: 2, tipo_documento: 'historial_academico' },
+        {
+          originalname: 'Historial_Oficial.pdf',
+          filename: 'hist-1.pdf',
+          url: 'https://pub-r2.dev/academicos/hist-1.pdf',
+          size: 3100,
+        },
+        becario_usuario,
+      );
+
+      expect(guardada.archivo_record_academico).toBe('https://pub-r2.dev/academicos/rec.pdf');
+      expect(guardada.archivo_historial_academico).toBe('https://pub-r2.dev/academicos/hist-1.pdf');
+      expect((guardada.datos_formulario as any).record_academico_nombre).toBe('Record_Oficial.pdf');
+      expect((guardada.datos_formulario as any).historial_academico_nombre).toBe('Historial_Oficial.pdf');
+    });
   });
 });

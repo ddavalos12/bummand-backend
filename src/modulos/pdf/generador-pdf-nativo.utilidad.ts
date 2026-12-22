@@ -97,6 +97,51 @@ export interface DatosPdfExpedientePasajes {
   total_tramos: number;
 }
 
+export interface FilaDonacionTransportePdf {
+  numero: number;
+  nombres: string;
+  apellidos: string;
+  total_bs_formateado: string;
+}
+
+export interface DatosPdfDonacionTransporte {
+  mes_titulo: string;
+  incluir_firma: boolean;
+  filas: FilaDonacionTransportePdf[];
+  total_general_formateado: string;
+  leyenda_pie: string;
+  firmante_1_nombre: string;
+  firmante_1_cargo: string;
+  firmante_2_nombre: string;
+  firmante_2_cargo: string;
+  fecha_emision: string;
+}
+
+export interface FilaCorteAsistenciaPdf {
+  numero: number;
+  nombre: string;
+  ci: string;
+  sede: string;
+  fecha: string;
+  previsto: string;
+  real: string;
+  horas_hms: string;
+  retraso_texto: string;
+  estado: string;
+}
+
+export interface DatosPdfCorteAsistencia {
+  ventana_texto: string;
+  segmentacion: string;
+  fecha_emision: string;
+  total_registros: number;
+  pct_puntualidad: string;
+  incidencias_retraso: number;
+  promedio_demora: number;
+  total_horas_hms: string;
+  filas: FilaCorteAsistenciaPdf[];
+}
+
 const ENTIDADES_HTML: Readonly<Record<string, string>> = {
   '&nbsp;': ' ',
   '&amp;': '&',
@@ -1265,9 +1310,405 @@ export async function generarPdfExpedientePasajesNativo(
   return Buffer.from(await doc.save());
 }
 
+export async function generarPdfDonacionTransporteNativo(
+  datos: DatosPdfDonacionTransporte,
+): Promise<Buffer> {
+  const doc = await PDFDocument.create();
+  const fuente_regular = await doc.embedFont(StandardFonts.Helvetica);
+  const fuente_negrita = await doc.embedFont(StandardFonts.HelveticaBold);
+  const ancho_pagina = 595.28;
+  const alto_pagina = 841.89;
+  const margen_x = 36;
+  const ancho_contenido = ancho_pagina - margen_x * 2;
+
+  let pagina = doc.addPage([ancho_pagina, alto_pagina]);
+  let y = dibujarMembretePagina(
+    pagina,
+    fuente_regular,
+    fuente_negrita,
+    'DONACION PARA TRANSPORTE BUMAN-D',
+    `Planilla consolidada de apoyo economico de transporte | Periodo: ${datos.mes_titulo}`,
+    datos.fecha_emision,
+  );
+
+  const columnas = datos.incluir_firma
+    ? [
+        { titulo: 'N°', ancho: 30, alineacion: 'center' as const },
+        { titulo: 'NOMBRES', ancho: 138, alineacion: 'left' as const },
+        { titulo: 'APELLIDOS', ancho: 145, alineacion: 'left' as const },
+        { titulo: 'TOTAL BS.', ancho: 95, alineacion: 'right' as const },
+        { titulo: 'FIRMA', ancho: ancho_contenido - 408, alineacion: 'center' as const },
+      ]
+    : [
+        { titulo: 'N°', ancho: 34, alineacion: 'center' as const },
+        { titulo: 'NOMBRES', ancho: 185, alineacion: 'left' as const },
+        { titulo: 'APELLIDOS', ancho: 194, alineacion: 'left' as const },
+        { titulo: 'TOTAL GRAL C/U BS.', ancho: ancho_contenido - 413, alineacion: 'right' as const },
+      ];
+
+  const dibujarCabecera = (): void => {
+    pagina.drawRectangle({
+      x: margen_x,
+      y: y - 20,
+      width: ancho_contenido,
+      height: 20,
+      color: COLOR_AZUL_OSCURO,
+    });
+    let x_col = margen_x;
+    for (const col of columnas) {
+      const titulo = sanitizarWinAnsi(col.titulo);
+      const w_txt = fuente_negrita.widthOfTextAtSize(titulo, 8);
+      const x_txt =
+        col.alineacion === 'center'
+          ? x_col + Math.max(4, (col.ancho - w_txt) / 2)
+          : col.alineacion === 'right'
+            ? x_col + Math.max(4, col.ancho - w_txt - 6)
+            : x_col + 6;
+      pagina.drawText(titulo, {
+        x: x_txt,
+        y: y - 13,
+        size: 8,
+        font: fuente_negrita,
+        color: COLOR_BLANCO,
+      });
+      x_col += col.ancho;
+    }
+    y -= 20;
+  };
+
+  dibujarCabecera();
+
+  const alto_fila = datos.incluir_firma ? 19 : 16.5;
+  for (let i = 0; i < datos.filas.length; i++) {
+    const fila = datos.filas[i];
+    if (y - alto_fila < 90) {
+      pagina = doc.addPage([ancho_pagina, alto_pagina]);
+      y = dibujarMembretePagina(
+        pagina,
+        fuente_regular,
+        fuente_negrita,
+        'DONACION PARA TRANSPORTE BUMAN-D (CONT.)',
+        `Periodo: ${datos.mes_titulo}`,
+        datos.fecha_emision,
+      );
+      dibujarCabecera();
+    }
+
+    pagina.drawRectangle({
+      x: margen_x,
+      y: y - alto_fila,
+      width: ancho_contenido,
+      height: alto_fila,
+      color: i % 2 === 0 ? COLOR_BLANCO : COLOR_FILA_ALTERNA,
+      borderColor: COLOR_BORDE,
+      borderWidth: 0.4,
+    });
+
+    const celdas = datos.incluir_firma
+      ? [String(fila.numero), fila.nombres, fila.apellidos, fila.total_bs_formateado, '']
+      : [String(fila.numero), fila.nombres, fila.apellidos, fila.total_bs_formateado];
+
+    let x_col = margen_x;
+    for (let c = 0; c < columnas.length; c++) {
+      const col = columnas[c];
+      const txt = sanitizarWinAnsi(celdas[c]).slice(0, 34);
+      const fuente_celda = c === 3 ? fuente_negrita : fuente_regular;
+      const w_txt = fuente_celda.widthOfTextAtSize(txt, 8);
+      const x_txt =
+        col.alineacion === 'center'
+          ? x_col + Math.max(4, (col.ancho - w_txt) / 2)
+          : col.alineacion === 'right'
+            ? x_col + Math.max(4, col.ancho - w_txt - 6)
+            : x_col + 6;
+      if (txt) {
+        pagina.drawText(txt, {
+          x: x_txt,
+          y: y - (alto_fila / 2 + 3),
+          size: 8,
+          font: fuente_celda,
+          color: c === 3 ? COLOR_AZUL_OSCURO : COLOR_TEXTO,
+        });
+      }
+      if (c > 0) {
+        pagina.drawLine({
+          start: { x: x_col, y },
+          end: { x: x_col, y: y - alto_fila },
+          thickness: 0.35,
+          color: COLOR_BORDE,
+        });
+      }
+      x_col += col.ancho;
+    }
+    y -= alto_fila;
+  }
+
+  if (y - 105 < 34) {
+    pagina = doc.addPage([ancho_pagina, alto_pagina]);
+    y = alto_pagina - 60;
+  }
+
+  const alto_total = 21;
+  pagina.drawRectangle({
+    x: margen_x,
+    y: y - alto_total,
+    width: ancho_contenido,
+    height: alto_total,
+    color: rgb(214 / 255, 228 / 255, 234 / 255),
+    borderColor: COLOR_AZUL_OSCURO,
+    borderWidth: 0.8,
+  });
+
+  const ancho_previo = columnas[0].ancho + columnas[1].ancho + columnas[2].ancho;
+  const lbl_total = 'Total General Bs.';
+  const w_lbl = fuente_negrita.widthOfTextAtSize(lbl_total, 8.8);
+  pagina.drawText(lbl_total, {
+    x: margen_x + (ancho_previo - w_lbl) / 2,
+    y: y - 14,
+    size: 8.8,
+    font: fuente_negrita,
+    color: COLOR_AZUL_OSCURO,
+  });
+
+  const txt_total = sanitizarWinAnsi(datos.total_general_formateado);
+  const w_tot = fuente_negrita.widthOfTextAtSize(txt_total, 9.2);
+  pagina.drawText(txt_total, {
+    x: margen_x + ancho_previo + columnas[3].ancho - w_tot - 6,
+    y: y - 14,
+    size: 9.2,
+    font: fuente_negrita,
+    color: COLOR_AZUL_OSCURO,
+  });
+  y -= alto_total + 12;
+
+  for (const linea of envolverTextoPorAncho(datos.leyenda_pie, fuente_regular, 8, ancho_contenido)) {
+    pagina.drawText(linea, {
+      x: margen_x,
+      y,
+      size: 8,
+      font: fuente_regular,
+      color: COLOR_GRIS,
+    });
+    y -= 11;
+  }
+
+  const y_firma = Math.max(58, y - 44);
+  const ancho_linea = 200;
+  const x_izq = margen_x + 24;
+  const x_der = ancho_pagina - margen_x - 24 - ancho_linea;
+
+  const dibujarFirmante = (x_base: number, nombre: string, cargo: string) => {
+    pagina.drawLine({
+      start: { x: x_base, y: y_firma },
+      end: { x: x_base + ancho_linea, y: y_firma },
+      thickness: 0.8,
+      color: COLOR_TEXTO,
+    });
+    const nom_limpio = sanitizarWinAnsi(nombre);
+    const w_nom = fuente_negrita.widthOfTextAtSize(nom_limpio, 8);
+    pagina.drawText(nom_limpio, {
+      x: x_base + Math.max(0, (ancho_linea - w_nom) / 2),
+      y: y_firma - 12,
+      size: 8,
+      font: fuente_negrita,
+      color: COLOR_TEXTO,
+    });
+    const lineas_cargo = envolverTextoPorAncho(cargo, fuente_regular, 6.8, ancho_linea);
+    let y_c = y_firma - 22;
+    for (const lc of lineas_cargo) {
+      const w_c = fuente_regular.widthOfTextAtSize(lc, 6.8);
+      pagina.drawText(lc, {
+        x: x_base + Math.max(0, (ancho_linea - w_c) / 2),
+        y: y_c,
+        size: 6.8,
+        font: fuente_regular,
+        color: COLOR_GRIS,
+      });
+      y_c -= 9;
+    }
+  };
+
+  dibujarFirmante(x_izq, datos.firmante_1_nombre, datos.firmante_1_cargo);
+  dibujarFirmante(x_der, datos.firmante_2_nombre, datos.firmante_2_cargo);
+
+  agregarPieNumeracion(
+    doc,
+    fuente_regular,
+    'Planilla Oficial Donacion Transporte BUMAN-D - Fundacion Diaconia FRIF-IFD',
+  );
+
+  return Buffer.from(await doc.save());
+}
+
+export async function generarPdfCorteAsistenciaNativo(
+  datos: DatosPdfCorteAsistencia,
+): Promise<Buffer> {
+  const doc = await PDFDocument.create();
+  const fuente_regular = await doc.embedFont(StandardFonts.Helvetica);
+  const fuente_negrita = await doc.embedFont(StandardFonts.HelveticaBold);
+  const ancho_pagina = 841.89;
+  const alto_pagina = 595.28;
+  const margen_x = 32;
+  const ancho_contenido = ancho_pagina - margen_x * 2;
+
+  let pagina = doc.addPage([ancho_pagina, alto_pagina]);
+  let y = dibujarMembretePagina(
+    pagina,
+    fuente_regular,
+    fuente_negrita,
+    'ACTA OFICIAL DE AUDITORIA Y CORTE DE ASISTENCIA',
+    `Ventana: ${datos.ventana_texto} | Segmentacion: ${datos.segmentacion}`,
+    `Emision: ${datos.fecha_emision}`,
+  );
+
+  const kpis = [
+    { titulo: 'REGISTROS', valor: String(datos.total_registros) },
+    { titulo: 'PUNTUALIDAD', valor: `${datos.pct_puntualidad}%` },
+    { titulo: 'RETRASOS', valor: String(datos.incidencias_retraso) },
+    { titulo: 'DEMORA PROM.', valor: `${datos.promedio_demora} min` },
+    { titulo: 'HORAS ACREDITADAS', valor: datos.total_horas_hms },
+  ];
+  const ancho_kpi = (ancho_contenido - 24) / kpis.length;
+  for (let i = 0; i < kpis.length; i++) {
+    const x_k = margen_x + i * (ancho_kpi + 6);
+    pagina.drawRectangle({
+      x: x_k,
+      y: y - 34,
+      width: ancho_kpi,
+      height: 34,
+      color: COLOR_FONDO_SUAVE,
+      borderColor: COLOR_BORDE,
+      borderWidth: 0.6,
+    });
+    const t_txt = sanitizarWinAnsi(kpis[i].titulo);
+    const v_txt = sanitizarWinAnsi(kpis[i].valor);
+    pagina.drawText(t_txt, {
+      x: x_k + 8,
+      y: y - 12,
+      size: 6.8,
+      font: fuente_negrita,
+      color: COLOR_GRIS,
+    });
+    pagina.drawText(v_txt, {
+      x: x_k + 8,
+      y: y - 26,
+      size: 10.5,
+      font: fuente_negrita,
+      color: COLOR_AZUL_OSCURO,
+    });
+  }
+  y -= 44;
+
+  const columnas = [
+    { titulo: '#', ancho: 26 },
+    { titulo: 'BECARIO / CI / SEDE', ancho: 274 },
+    { titulo: 'FECHA', ancho: 70 },
+    { titulo: 'PROG.', ancho: 56 },
+    { titulo: 'GPS', ancho: 64 },
+    { titulo: 'HORAS', ancho: 68 },
+    { titulo: 'RETRASO', ancho: 68 },
+    { titulo: 'ESTADO', ancho: ancho_contenido - 626 },
+  ];
+
+  const dibujarCabecera = (): void => {
+    pagina.drawRectangle({
+      x: margen_x,
+      y: y - 19,
+      width: ancho_contenido,
+      height: 19,
+      color: COLOR_AZUL_OSCURO,
+    });
+    let x_col = margen_x;
+    for (const col of columnas) {
+      pagina.drawText(col.titulo, {
+        x: x_col + 4,
+        y: y - 12.5,
+        size: 7.4,
+        font: fuente_negrita,
+        color: COLOR_BLANCO,
+      });
+      x_col += col.ancho;
+    }
+    y -= 19;
+  };
+
+  dibujarCabecera();
+
+  const alto_fila = 17;
+  for (let i = 0; i < datos.filas.length; i++) {
+    const fila = datos.filas[i];
+    if (y - alto_fila < 38) {
+      pagina = doc.addPage([ancho_pagina, alto_pagina]);
+      y = dibujarMembretePagina(
+        pagina,
+        fuente_regular,
+        fuente_negrita,
+        'ACTA OFICIAL DE AUDITORIA Y CORTE DE ASISTENCIA (CONT.)',
+        `Ventana: ${datos.ventana_texto} | Segmentacion: ${datos.segmentacion}`,
+        `Emision: ${datos.fecha_emision}`,
+      );
+      dibujarCabecera();
+    }
+
+    pagina.drawRectangle({
+      x: margen_x,
+      y: y - alto_fila,
+      width: ancho_contenido,
+      height: alto_fila,
+      color: i % 2 === 0 ? COLOR_BLANCO : COLOR_FILA_ALTERNA,
+      borderColor: COLOR_BORDE,
+      borderWidth: 0.35,
+    });
+
+    const detalle_becario = `${fila.nombre} (CI: ${fila.ci}) - ${fila.sede}`;
+    const celdas = [
+      String(fila.numero),
+      detalle_becario,
+      fila.fecha,
+      fila.previsto,
+      fila.real,
+      fila.horas_hms,
+      fila.retraso_texto,
+      fila.estado,
+    ];
+
+    let x_col = margen_x;
+    for (let c = 0; c < columnas.length; c++) {
+      const col = columnas[c];
+      const max_chars = c === 1 ? 58 : c === 7 ? 26 : 16;
+      const txt = sanitizarWinAnsi(celdas[c]).slice(0, max_chars);
+      pagina.drawText(txt, {
+        x: x_col + 4,
+        y: y - 11.5,
+        size: 7.3,
+        font: c === 0 || c === 4 ? fuente_negrita : fuente_regular,
+        color: COLOR_TEXTO,
+      });
+      if (c > 0) {
+        pagina.drawLine({
+          start: { x: x_col, y },
+          end: { x: x_col, y: y - alto_fila },
+          thickness: 0.3,
+          color: COLOR_BORDE,
+        });
+      }
+      x_col += col.ancho;
+    }
+    y -= alto_fila;
+  }
+
+  agregarPieNumeracion(
+    doc,
+    fuente_regular,
+    'Acta Oficial de Auditoria y Corte de Asistencia BUMAN-D - Fundacion Diaconia FRIF-IFD',
+  );
+
+  return Buffer.from(await doc.save());
+}
+
 interface BloqueHtmlExtraido {
-  tipo: 'titulo' | 'subtitulo' | 'fila' | 'texto';
+  tipo: 'titulo' | 'subtitulo' | 'fila_cabecera' | 'fila' | 'texto';
   texto: string;
+  celdas?: string[];
 }
 
 function extraerBloquesHtmlParaNativo(html: string): BloqueHtmlExtraido[] {
@@ -1290,14 +1731,22 @@ function extraerBloquesHtmlParaNativo(html: string): BloqueHtmlExtraido[] {
 
     if (etiqueta === 'tr') {
       const celdas: string[] = [];
+      let tiene_th = false;
       const patron_celda = /<(th|td)[^>]*>([\s\S]*?)<\/\1>/gi;
       let celda: RegExpExecArray | null;
       while ((celda = patron_celda.exec(contenido)) !== null) {
+        if (celda[1].toLowerCase() === 'th') {
+          tiene_th = true;
+        }
         const txt = sanitizarWinAnsi(celda[2]);
-        if (txt) celdas.push(txt);
+        celdas.push(txt || '-');
       }
-      if (celdas.length > 0) {
-        bloques.push({ tipo: 'fila', texto: celdas.join('  |  ') });
+      if (celdas.some((c) => c !== '-')) {
+        bloques.push({
+          tipo: tiene_th ? 'fila_cabecera' : 'fila',
+          texto: celdas.join('   '),
+          celdas,
+        });
       }
     } else {
       const txt = sanitizarWinAnsi(contenido);
@@ -1337,8 +1786,11 @@ export async function generarPdfGenericoDesdeHtmlNativo(
   const ancho_contenido = ancho_pagina - margen_x * 2;
 
   const bloques = extraerBloquesHtmlParaNativo(html);
+  const titulo_match = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
   const primer_titulo =
-    bloques.find((b) => b.tipo === 'titulo')?.texto || 'REPORTE OFICIAL BUMAN-D';
+    bloques.find((b) => b.tipo === 'titulo')?.texto ||
+    (titulo_match ? sanitizarWinAnsi(titulo_match[1]) : '') ||
+    'REPORTE OFICIAL BUMAN-D';
 
   let pagina = doc.addPage([ancho_pagina, alto_pagina]);
   let y = dibujarMembretePagina(
@@ -1350,7 +1802,70 @@ export async function generarPdfGenericoDesdeHtmlNativo(
     new Date().toLocaleDateString('es-BO'),
   );
 
+  let indice_fila = 0;
+
   for (const bloque of bloques) {
+    if ((bloque.tipo === 'fila_cabecera' || bloque.tipo === 'fila') && bloque.celdas?.length) {
+      const es_cabecera = bloque.tipo === 'fila_cabecera';
+      const alto_fila = es_cabecera ? 19 : 16;
+      if (y - alto_fila < 34) {
+        pagina = doc.addPage([ancho_pagina, alto_pagina]);
+        y = dibujarMembretePagina(
+          pagina,
+          fuente_regular,
+          fuente_negrita,
+          primer_titulo,
+          'Continuacion del documento institucional BUMAN-D',
+          new Date().toLocaleDateString('es-BO'),
+        );
+      }
+
+      const num_cols = bloque.celdas.length;
+      const ancho_col = ancho_contenido / num_cols;
+      pagina.drawRectangle({
+        x: margen_x,
+        y: y - alto_fila,
+        width: ancho_contenido,
+        height: alto_fila,
+        color: es_cabecera
+          ? COLOR_AZUL_OSCURO
+          : indice_fila % 2 === 0
+            ? COLOR_BLANCO
+            : COLOR_FILA_ALTERNA,
+        borderColor: COLOR_BORDE,
+        borderWidth: 0.35,
+      });
+
+      const fuente_celda = es_cabecera ? fuente_negrita : fuente_regular;
+      const color_celda = es_cabecera ? COLOR_BLANCO : COLOR_TEXTO;
+      const tam_celda = num_cols >= 7 ? 6.8 : 7.6;
+
+      for (let c = 0; c < num_cols; c++) {
+        const x_col = margen_x + c * ancho_col;
+        const max_chars = Math.max(6, Math.floor((ancho_col - 6) / (tam_celda * 0.52)));
+        const txt = sanitizarWinAnsi(bloque.celdas[c]).slice(0, max_chars);
+        pagina.drawText(txt, {
+          x: x_col + 4,
+          y: y - (alto_fila / 2 + 2.5),
+          size: tam_celda,
+          font: fuente_celda,
+          color: color_celda,
+        });
+        if (c > 0 && !es_cabecera) {
+          pagina.drawLine({
+            start: { x: x_col, y },
+            end: { x: x_col, y: y - alto_fila },
+            thickness: 0.3,
+            color: COLOR_BORDE,
+          });
+        }
+      }
+
+      indice_fila += es_cabecera ? 0 : 1;
+      y -= alto_fila;
+      continue;
+    }
+
     const tamano =
       bloque.tipo === 'titulo' ? 10.5 : bloque.tipo === 'subtitulo' ? 9.5 : 8.2;
     const fuente =
@@ -1380,18 +1895,6 @@ export async function generarPdfGenericoDesdeHtmlNativo(
           'Continuacion del documento institucional BUMAN-D',
           new Date().toLocaleDateString('es-BO'),
         );
-      }
-
-      if (bloque.tipo === 'fila') {
-        pagina.drawRectangle({
-          x: margen_x,
-          y: y - tamano - 3,
-          width: ancho_contenido,
-          height: tamano + 5,
-          color: COLOR_FONDO_SUAVE,
-          borderColor: COLOR_BORDE,
-          borderWidth: 0.3,
-        });
       }
 
       pagina.drawText(linea, {

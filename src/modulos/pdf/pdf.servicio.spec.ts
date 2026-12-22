@@ -4,7 +4,14 @@ import {
   separarNombresYApellidos,
   CATALOGO_FIRMANTES_INSTITUCIONALES,
 } from './pdf.servicio';
-import { NavegadorPdfServicio } from './navegador-pdf.servicio';
+import {
+  NavegadorPdfServicio,
+  obtenerDiagnosticoPuppeteer,
+  reiniciarDiagnosticoPuppeteer,
+  resolverDirectorioBinChromium,
+} from './navegador-pdf.servicio';
+import { AppControlador } from '../../app.controlador';
+import { AppServicio } from '../../app.servicio';
 import { ExportarF03PdfDto } from './dtos/exportar-f03-pdf.dto';
 import { GuardarFormularioF03Dto } from '../evaluaciones/dtos/guardar-formulario-f03.dto';
 import { SubirDocumentoFirmadoF03Dto } from '../evaluaciones/dtos/subir-documento-firmado-f03.dto';
@@ -188,11 +195,12 @@ describe('PdfServicio - Planillas Oficiales de Donación (Refrigerio y Transport
   });
 
   describe('Donación para transporte BUMAN-D', () => {
-    it('incluye a TODOS los becarios (incluso con 0,00), ordena por apellido, calcula el 80% neto SIN descontar multas y alterna la columna FIRMA', () => {
+    it('incluye a TODOS los becarios (incluso con 0,00), suma solicitudes en borrador, excluye rechazadas, ordena por apellido, calcula el 80% exacto SIN descontar multas y alterna la columna FIRMA', () => {
       const becarios_mock = [
         { id: 1, nombre: 'Joel Alex Quisbert Alanoca' },
         { id: 2, nombre: 'Juan Carlos Aruquipa Mamani' },
         { id: 3, nombre: 'Maria Belen Condori Quispe' },
+        { id: 4, nombre: 'Pedro Luis Torrez Mamani' },
       ];
 
       const recorridos_mock = [
@@ -246,15 +254,18 @@ describe('PdfServicio - Planillas Oficiales de Donación (Refrigerio y Transport
       const pos_aruquipa = html_sin_firma.indexOf('Aruquipa Mamani');
       const pos_condori = html_sin_firma.indexOf('Condori Quispe');
       const pos_quisbert = html_sin_firma.indexOf('Quisbert Alanoca');
+      const pos_torrez = html_sin_firma.indexOf('Torrez Mamani');
       expect(pos_aruquipa).toBeGreaterThan(-1);
       expect(pos_condori).toBeGreaterThan(pos_aruquipa);
       expect(pos_quisbert).toBeGreaterThan(pos_condori);
+      expect(pos_torrez).toBeGreaterThan(pos_quisbert);
 
       expect(html_sin_firma).toContain('800,00');
       expect(html_sin_firma).toContain('445,00');
+      expect(html_sin_firma).toContain('400,00');
       expect(html_sin_firma).toContain('0,00');
       expect(html_sin_firma).toContain('Total General Bs.');
-      expect(html_sin_firma).toContain('1.245,00');
+      expect(html_sin_firma).toContain('1.645,00');
       expect(html_sin_firma).toContain(
         'El presente detalle consolida los gastos de transporte de los BUMAN-D para el cumplimiento de sus Prácticas Pre Profesionales.',
       );
@@ -281,6 +292,134 @@ describe('PdfServicio - Planillas Oficiales de Donación (Refrigerio y Transport
       expect(html_con_firma).toContain(
         CATALOGO_FIRMANTES_INSTITUCIONALES.samuel.nombre,
       );
+    });
+
+    it('Planilla_Donacion_Transporte suma solicitudes reales en borrador (> 0), excluye escuela_lideres y cuadra al centavo en Total General Bs.', async () => {
+      const becarios_mock = [
+        { id: 1, usuario: { nombre: 'Adai Belen Huayta Cardozo' } },
+        { id: 2, usuario: { nombre: 'Isaías Daniel Herrera Mamani' } },
+        { id: 3, usuario: { nombre: 'Edgar Elias Alarcon Huanca' } },
+      ];
+
+      const recorridos_borrador = [
+        {
+          id: 201,
+          fecha: '2026-11-25',
+          tarifa: 11.0,
+          tipo_actividad: 'practicas',
+          solicitud: {
+            id: 26,
+            becario_id: 1,
+            periodo: 'Diciembre 2026',
+            estado: EstadoSolicitud.BORRADOR,
+          },
+        },
+        {
+          id: 202,
+          fecha: '2026-12-09',
+          tarifa: 11.0,
+          tipo_actividad: 'practicas',
+          solicitud: {
+            id: 26,
+            becario_id: 1,
+            periodo: 'Diciembre 2026',
+            estado: EstadoSolicitud.BORRADOR,
+          },
+        },
+        {
+          id: 203,
+          fecha: '2026-12-02',
+          tarifa: 111.0,
+          tipo_actividad: 'practicas',
+          solicitud: {
+            id: 2,
+            becario_id: 2,
+            periodo: 'noviembre de 2026',
+            estado: EstadoSolicitud.BORRADOR,
+          },
+        },
+        {
+          id: 204,
+          fecha: '2026-12-04',
+          tarifa: 50.0,
+          tipo_actividad: 'escuela_lideres',
+          solicitud: {
+            id: 2,
+            becario_id: 2,
+            periodo: 'noviembre de 2026',
+            estado: EstadoSolicitud.BORRADOR,
+          },
+        },
+        {
+          id: 205,
+          fecha: '2026-12-05',
+          tarifa: 80.0,
+          tipo_actividad: 'practicas',
+          solicitud: {
+            id: 99,
+            becario_id: 3,
+            periodo: 'Diciembre 2026',
+            estado: EstadoSolicitud.RECHAZADO,
+          },
+        },
+      ];
+
+      const qb_recorridos = crearConstructorConsultaMock(recorridos_borrador);
+      const servicio_pdf = new PdfServicio(
+        undefined,
+        undefined,
+        undefined,
+        { find: jest.fn().mockResolvedValue(becarios_mock) } as never,
+        undefined,
+        { createQueryBuilder: jest.fn().mockReturnValue(qb_recorridos) } as never,
+      );
+
+      const espia_pdf = jest
+        .spyOn(servicio_pdf, 'generarPdf')
+        .mockResolvedValue(Buffer.from('PDF_PLANILLA_OK'));
+
+      const resultado = await servicio_pdf.generarDonacionTransportePdf({
+        fecha_inicio: '2026-11-24',
+        fecha_fin: '2026-12-23',
+        con_firma: 'false',
+      });
+
+      expect(resultado.bufer.toString()).toBe('PDF_PLANILLA_OK');
+      const html = espia_pdf.mock.calls[0][0];
+      expect(html).toContain('17,60');
+      expect(html).toContain('88,80');
+      expect(html).toContain('106,40');
+      expect(html).not.toContain('64,00');
+      expect(qb_recorridos.andWhere).toHaveBeenCalledWith(
+        expect.stringContaining('estadoRechazado'),
+        expect.objectContaining({ estadoRechazado: EstadoSolicitud.RECHAZADO }),
+      );
+
+      // Respaldo nativo tabular (sin pipes) cuando Chromium falla
+      const navegador_caido = {
+        generarPdfDesdeHtml: jest
+          .fn()
+          .mockRejectedValue(new ServiceUnavailableException('Chromium caído')),
+      };
+      const servicio_respaldo = new PdfServicio(
+        undefined,
+        undefined,
+        undefined,
+        { find: jest.fn().mockResolvedValue(becarios_mock) } as never,
+        undefined,
+        { createQueryBuilder: jest.fn().mockReturnValue(qb_recorridos) } as never,
+        undefined,
+        undefined,
+        undefined,
+        navegador_caido as unknown as NavegadorPdfServicio,
+      );
+
+      const res_nativo = await servicio_respaldo.generarDonacionTransportePdf({
+        fecha_inicio: '2026-11-24',
+        fecha_fin: '2026-12-23',
+      });
+      expect(res_nativo.bufer.subarray(0, 5).toString('ascii')).toBe('%PDF-');
+      expect(res_nativo.bufer.length).toBeGreaterThan(1000);
     });
 
     it('consulta todos los becarios en generarDonacionTransportePdf sin restar multas de asistencia', async () => {
@@ -1473,7 +1612,7 @@ describe('PdfServicio - Planillas Oficiales de Donación (Refrigerio y Transport
             executablePath: '/usr/bin/chromium',
             headless: 'shell',
             defaultViewport: expect.objectContaining({ width: 1280, height: 1024 }),
-            timeout: 20000,
+            timeout: 30000,
           }),
         );
         const opciones_llamada = puppeteer_mock.launch.mock.calls[0][0] as { args: string[] };
@@ -1486,6 +1625,67 @@ describe('PdfServicio - Planillas Oficiales de Donación (Refrigerio y Transport
         } else {
           delete chromium_mock.setGraphicsMode;
         }
+        if (prev_mode === undefined) delete process.env.PUPPETEER_MODE;
+        else process.env.PUPPETEER_MODE = prev_mode;
+        if (prev_pack === undefined) delete process.env.PUPPETEER_CHROMIUM_PACK_URL;
+        else process.env.PUPPETEER_CHROMIUM_PACK_URL = prev_pack;
+        if (prev_exec === undefined) delete process.env.PUPPETEER_EXECUTABLE_PATH;
+        else process.env.PUPPETEER_EXECUTABLE_PATH = prev_exec;
+      }
+    });
+
+    it('NavegadorPdfServicio resuelve ruta explícita de @sparticuz/chromium/bin si executablePath() sin argumentos falla y expone diagnóstico en /health', async () => {
+      const prev_mode = process.env.PUPPETEER_MODE;
+      const prev_pack = process.env.PUPPETEER_CHROMIUM_PACK_URL;
+      const prev_exec = process.env.PUPPETEER_EXECUTABLE_PATH;
+
+      process.env.PUPPETEER_MODE = 'cloud';
+      delete process.env.PUPPETEER_CHROMIUM_PACK_URL;
+      delete process.env.PUPPETEER_EXECUTABLE_PATH;
+      reiniciarDiagnosticoPuppeteer();
+
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const chromium_mock = require('@sparticuz/chromium').default || require('@sparticuz/chromium');
+      const ruta_bin_esperada = resolverDirectorioBinChromium();
+
+      try {
+        chromium_mock.executablePath.mockReset();
+        chromium_mock.executablePath
+          .mockRejectedValueOnce(new Error('The input directory "/var/task/bin" does not exist.'))
+          .mockResolvedValueOnce('/tmp/chromium');
+
+        const navegador_pdf = new NavegadorPdfServicio();
+        const bufer = await navegador_pdf.generarPdfDesdeHtml('<html><body>OK Bin</body></html>');
+
+        expect(bufer.toString()).toBe('PDF_TEST');
+        if (ruta_bin_esperada) {
+          expect(chromium_mock.executablePath).toHaveBeenCalledWith(ruta_bin_esperada);
+        }
+
+        const app_controlador = new AppControlador(new AppServicio());
+        const salud_ok = app_controlador.obtenerEstadoSalud();
+        expect(salud_ok.chromium_bin_detectado).toBe(Boolean(ruta_bin_esperada));
+        expect(salud_ok.ultimo_error_puppeteer).toBeNull();
+
+        // Simular fallo de Puppeteer con texto que contiene secreto y verificar sanitización en /health
+        jest
+          .spyOn(navegador_pdf, 'ejecutarConNavegador')
+          .mockRejectedValueOnce(new Error('Fallo Chromium con token=supersecreto123'));
+
+        await expect(
+          navegador_pdf.generarPdfDesdeHtml('<html><body>Error</body></html>'),
+        ).rejects.toBeInstanceOf(ServiceUnavailableException);
+
+        const diagnostico = obtenerDiagnosticoPuppeteer();
+        expect(diagnostico.ultimo_error_puppeteer).toContain('Fallo Chromium');
+        expect(diagnostico.ultimo_error_puppeteer).not.toContain('supersecreto123');
+
+        const salud_error = app_controlador.obtenerEstadoSalud();
+        expect(salud_error.ultimo_error_puppeteer).toContain('token=[REDACTADO]');
+      } finally {
+        chromium_mock.executablePath.mockReset();
+        chromium_mock.executablePath.mockResolvedValue('/usr/bin/chromium');
+        reiniciarDiagnosticoPuppeteer();
         if (prev_mode === undefined) delete process.env.PUPPETEER_MODE;
         else process.env.PUPPETEER_MODE = prev_mode;
         if (prev_pack === undefined) delete process.env.PUPPETEER_CHROMIUM_PACK_URL;

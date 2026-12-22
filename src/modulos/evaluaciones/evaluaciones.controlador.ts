@@ -200,6 +200,23 @@ export class EvaluacionesControlador {
     );
   }
 
+  @Roles(Rol.SUPERVISOR, Rol.ADMINISTRADOR)
+  @Get('academica/resumen')
+  @ApiOperation({
+    summary: 'Resumen cuantitativo y bandeja oficial de documentos académicos recibidos',
+    description:
+      'Retorna el conteo real de expedientes con Récord y/o Historial Académico recibidos en el periodo vigente y los registros enriquecidos.',
+  })
+  obtenerResumenDocumentosAcademicos(
+    @Query('periodo_id') periodo_id?: number,
+    @UsuarioActual() usuario?: Usuario,
+  ) {
+    return this.evaluaciones_servicio.obtenerResumenDocumentosAcademicos(
+      periodo_id ? Number(periodo_id) : undefined,
+      usuario,
+    );
+  }
+
   @Roles(Rol.BECARIO, Rol.ADMINISTRADOR)
   @Post('academica/subir-documento')
   @UseInterceptors(FileInterceptor('archivo', opciones_subida_evaluaciones))

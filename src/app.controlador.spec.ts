@@ -18,5 +18,12 @@ describe('AppControlador', () => {
     it('should return "Hello World!"', () => {
       expect(app_controlador.getHello()).toBe('Hello World!');
     });
+
+    it('obtenerEstadoSalud expone diagnostico de Puppeteer sin secretos', () => {
+      const salud = app_controlador.obtenerEstadoSalud();
+      expect(salud.estado).toBe('ok');
+      expect(typeof salud.chromium_bin_detectado).toBe('boolean');
+      expect(salud).toHaveProperty('ultimo_error_puppeteer');
+    });
   });
 });
