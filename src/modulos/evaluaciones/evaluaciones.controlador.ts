@@ -23,6 +23,7 @@ import { EvaluacionesServicio } from './evaluaciones.servicio';
 import { AlmacenamientoServicio } from '../almacenamiento/almacenamiento.servicio';
 import { CrearEvaluacionDto } from './dtos/crear-evaluacion.dto';
 import { GuardarFormularioF03Dto } from './dtos/guardar-formulario-f03.dto';
+import { SubirDocumentoFirmadoF03Dto } from './dtos/subir-documento-firmado-f03.dto';
 import { CrearPeriodoEvaluacionDto } from './dtos/crear-periodo-evaluacion.dto';
 import { ActualizarPeriodoEvaluacionDto } from './dtos/actualizar-periodo-evaluacion.dto';
 import { CambiarEstadoPeriodoDto } from './dtos/cambiar-estado-periodo.dto';
@@ -670,6 +671,82 @@ export class EvaluacionesControlador {
       usuario,
       supervisor_id ? Number(supervisor_id) : undefined,
     );
+  }
+
+  @Roles(Rol.BECARIO, Rol.SUPERVISOR, Rol.ADMINISTRADOR)
+  @Post('f03/subir-documento-firmado')
+  @UseInterceptors(FileInterceptor('archivo', opciones_subida_evaluaciones))
+  @ApiConsumes('multipart/form-data')
+  @ApiOperation({
+    summary: 'Subir Formulario F-03 firmado por el pastor y sellado por la iglesia (PDF o imagen)',
+    description:
+      'Recibe el archivo escaneado o fotografiado (.pdf, .jpg, .jpeg, .png) del Formulario F-03 firmado y sellado por la iglesia local y lo vincula a la evaluación del Módulo 01 sin alterar el esquema de base de datos.',
+  })
+  @ApiResponse({ status: 201, description: 'Documento firmado y sellado F-03 almacenado correctamente.' })
+  async subirDocumentoFirmadoF03(
+    @Body() dto: SubirDocumentoFirmadoF03Dto,
+    @UploadedFile() archivo: any,
+    @UsuarioActual() usuario: Usuario,
+  ) {
+    if (!archivo) {
+      throw new BadRequestException(
+        'Se requiere adjuntar el archivo del Formulario F-03 firmado y sellado (.pdf, .jpg, .jpeg o .png)',
+      );
+    }
+
+    const nombre_original = String(archivo.originalname || archivo.filename || '').toLowerCase();
+    const mime_tipo = String(archivo.mimetype || '').toLowerCase();
+    const extension_valida = /\.(pdf|jpg|jpeg|png)$/i.test(nombre_original);
+    const mime_valido =
+      mime_tipo === 'application/pdf' ||
+      mime_tipo === 'image/jpeg' ||
+      mime_tipo === 'image/jpg' ||
+      mime_tipo === 'image/png';
+
+    if (!extension_valida && !mime_valido) {
+      throw new BadRequestException(
+        'Formato de archivo no permitido. Solo se aceptan documentos PDF o imágenes JPG/PNG.',
+      );
+    }
+
+    if (archivo.filename && !archivo.buffer && !archivo.path) {
+      return this.evaluaciones_servicio.subirDocumentoFirmadoF03(
+        dto,
+        archivo,
+        usuario,
+      );
+    }
+
+    const resultado = await this.almacenamiento_servicio.guardarArchivo(
+      archivo,
+      'f03',
+      'f03-firmado',
+    );
+
+    return this.evaluaciones_servicio.subirDocumentoFirmadoF03(
+      dto,
+      {
+        ...archivo,
+        filename: resultado.nombre_archivo,
+        url: resultado.url,
+      },
+      usuario,
+    );
+  }
+
+  @Roles(Rol.BECARIO, Rol.SUPERVISOR, Rol.ADMINISTRADOR)
+  @Get('f03/becario/:becario_id/documento-firmado')
+  @ApiOperation({
+    summary: 'Consultar el documento F-03 firmado y sellado adjunto de un becario',
+    description:
+      'Retorna los metadatos y URL de descarga del Formulario F-03 firmado y sellado por la iglesia para el periodo vigente.',
+  })
+  @ApiParam({ name: 'becario_id', description: 'ID del becario o usuario', type: Number, example: 1 })
+  @ApiResponse({ status: 200, description: 'Metadatos del documento F-03 firmado y sellado.' })
+  obtenerDocumentoFirmadoF03(
+    @Param('becario_id', ParseIntPipe) becario_id: number,
+  ) {
+    return this.evaluaciones_servicio.obtenerDocumentoFirmadoF03(becario_id);
   }
 
   @Roles(Rol.BECARIO, Rol.SUPERVISOR, Rol.ADMINISTRADOR)

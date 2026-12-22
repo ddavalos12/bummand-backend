@@ -39,6 +39,7 @@ import {
 } from './constantes/consolidado-semestral-datos.constantes';
 import { CrearEvaluacionDto } from './dtos/crear-evaluacion.dto';
 import { GuardarFormularioF03Dto } from './dtos/guardar-formulario-f03.dto';
+import { SubirDocumentoFirmadoF03Dto } from './dtos/subir-documento-firmado-f03.dto';
 import { CrearPeriodoEvaluacionDto } from './dtos/crear-periodo-evaluacion.dto';
 import { ActualizarPeriodoEvaluacionDto } from './dtos/actualizar-periodo-evaluacion.dto';
 import { ReceptorAcademicaDto } from './dtos/receptor-academica.dto';
@@ -795,30 +796,325 @@ export class EvaluacionesServicio {
     return this.registrarFormularioF03(id_referencia, { ...dto, becario_id: id_referencia }, true);
   }
 
+  private extraerMetadataDocumentoFirmadoF03(
+    evaluacion?: Evaluacion | null,
+    detalle_pastor?: EvaluacionPastor | null,
+  ): {
+    url: string;
+    nombre: string;
+    mime_type: string;
+    tamano: string;
+    fecha_subida: string | null;
+  } | null {
+    const datos_form = (evaluacion?.datos_formulario || {}) as Record<string, any>;
+    const campos_pastor = (detalle_pastor?.campos_formulario || {}) as Record<string, any>;
+    const meta = datos_form?.documento_firmado_f03;
+
+    const url =
+      (typeof meta?.url === 'string' && meta.url.trim()) ||
+      (typeof evaluacion?.archivo_pdf === 'string' && evaluacion.archivo_pdf.trim()) ||
+      (typeof campos_pastor?.documento_firmado_url === 'string' &&
+        campos_pastor.documento_firmado_url.trim()) ||
+      '';
+
+    if (!url) {
+      return null;
+    }
+
+    return {
+      url,
+      nombre:
+        meta?.nombre ||
+        campos_pastor?.documento_firmado_nombre ||
+        url.split('/').pop() ||
+        'Formulario_F03_Firmado.pdf',
+      mime_type:
+        meta?.mime_type ||
+        campos_pastor?.documento_firmado_mime ||
+        (url.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'image/jpeg'),
+      tamano: meta?.tamano || campos_pastor?.documento_firmado_tamano || '',
+      fecha_subida:
+        meta?.fecha_subida || campos_pastor?.documento_firmado_fecha || null,
+    };
+  }
+
+  async subirDocumentoFirmadoF03(
+    dto: SubirDocumentoFirmadoF03Dto,
+    archivo: {
+      filename?: string;
+      originalname?: string;
+      mimetype?: string;
+      size?: number;
+      path?: string;
+      url?: string;
+    },
+    usuario: Usuario,
+  ): Promise<{
+    exito: boolean;
+    evaluacion_id: number;
+    becario_id: number;
+    archivo_pdf: string;
+    documento_firmado: {
+      url: string;
+      nombre: string;
+      mime_type: string;
+      tamano: string;
+      fecha_subida: string;
+    };
+  }> {
+    if (!archivo) {
+      throw new BadRequestException('Se requiere adjuntar el archivo F-03 firmado y sellado');
+    }
+
+    let becario_id = dto.becario_id;
+    if (usuario.rol === Rol.BECARIO) {
+      if (this.becario_repo) {
+        const becario = await this.becario_repo.findOne({ where: { usuario_id: usuario.id } });
+        if (becario) {
+          becario_id = becario.id;
+        }
+      }
+      if (!becario_id) {
+        becario_id = usuario.id;
+      }
+    } else if (becario_id && this.becario_repo) {
+      const becario = await this.becario_repo.findOne({
+        where: [{ id: becario_id }, { usuario_id: becario_id }],
+      });
+      if (becario) {
+        becario_id = becario.id;
+      }
+    }
+
+    if (!becario_id) {
+      throw new BadRequestException('No se pudo determinar el becario para vincular el F-03 firmado');
+    }
+
+    const p_activo = await this.obtenerPeriodoAbiertoVigente();
+    const periodo_id = dto.periodo_id || (p_activo ? p_activo.id : 2);
+    const modulo_1_id = 1;
+
+    let evaluacion: Evaluacion | null = null;
+    if (dto.evaluacion_id) {
+      evaluacion = await this.evaluacion_repo.findOne({ where: { id: dto.evaluacion_id } });
+    }
+    if (!evaluacion) {
+      evaluacion = await this.evaluacion_repo.findOne({
+        where: { becario_id, periodo_id, modulo_id: modulo_1_id },
+      });
+    }
+
+    if (
+      evaluacion &&
+      evaluacion.estado === EstadoEvaluacion.COMPLETADO &&
+      usuario.rol === Rol.BECARIO
+    ) {
+      throw new ConflictException(
+        'La evaluación F-03 ya fue convalidada por Administración y no puede modificarse.',
+      );
+    }
+
+    let evaluador_id = 1;
+    if (this.evaluador_repo?.findOne) {
+      let evaluador = await this.evaluador_repo.findOne({ where: { tipo: TipoEvaluador.PASTOR } });
+      if (!evaluador) {
+        evaluador = await this.evaluador_repo.findOne({ where: {} });
+      }
+      if (!evaluador && this.evaluador_repo.create && this.evaluador_repo.save) {
+        evaluador = await this.evaluador_repo.save(
+          this.evaluador_repo.create({
+            nombre: 'Pastor Evaluador',
+            tipo: TipoEvaluador.PASTOR,
+            correo: 'pastor@iglesia.bo',
+          }),
+        );
+      }
+      if (evaluador) evaluador_id = evaluador.id;
+    }
+
+    const archivo_nombre = archivo.originalname || archivo.filename || 'Formulario_F03_Firmado.pdf';
+    const archivo_url =
+      archivo.url ||
+      (archivo.filename
+        ? `/uploads/f03/${archivo.filename}`
+        : archivo.path || `/uploads/f03/${archivo_nombre}`);
+    const archivo_url_segura = archivo_url.slice(0, 255);
+    const tamano_formateado = archivo.size
+      ? `${(archivo.size / 1024).toFixed(1)} KB`
+      : 'Adjunto';
+    const fecha_subida = new Date().toISOString();
+    const mime_type =
+      archivo.mimetype ||
+      (archivo_nombre.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'image/jpeg');
+
+    const metadata_documento = {
+      url: archivo_url_segura,
+      nombre: archivo_nombre,
+      mime_type,
+      tamano: tamano_formateado,
+      fecha_subida,
+      subido_por_usuario_id: usuario.id,
+    };
+
+    const datos_previos = (evaluacion?.datos_formulario as Record<string, any>) || {};
+    const nuevos_datos_formulario = {
+      ...datos_previos,
+      documento_firmado_f03: metadata_documento,
+    };
+
+    if (!evaluacion) {
+      // Se crea en BORRADOR para permitir completar y enviar luego el formulario digital F-03 sin 409
+      evaluacion = this.evaluacion_repo.create({
+        becario_id,
+        periodo_id,
+        modulo_id: modulo_1_id,
+        evaluador_id,
+        estado: EstadoEvaluacion.BORRADOR,
+        archivo_pdf: archivo_url_segura,
+        datos_formulario: nuevos_datos_formulario,
+        observaciones: 'Documento F-03 firmado y sellado por la iglesia adjuntado.',
+        fecha_evaluacion: new Date(),
+      });
+    } else {
+      evaluacion.archivo_pdf = archivo_url_segura;
+      evaluacion.datos_formulario = nuevos_datos_formulario;
+      if (evaluacion.estado === EstadoEvaluacion.PENDIENTE) {
+        evaluacion.estado = EstadoEvaluacion.BORRADOR;
+      }
+    }
+
+    const evaluacion_guardada = await this.evaluacion_repo.save(evaluacion);
+
+    if (this.evaluacion_pastor_repo) {
+      const detalle = await this.evaluacion_pastor_repo.findOne({
+        where: { evaluacion_id: evaluacion_guardada.id },
+      });
+      if (detalle) {
+        detalle.campos_formulario = {
+          ...(detalle.campos_formulario || {}),
+          documento_firmado_url: archivo_url_segura,
+          documento_firmado_nombre: archivo_nombre,
+          documento_firmado_mime: mime_type,
+          documento_firmado_tamano: tamano_formateado,
+          documento_firmado_fecha: fecha_subida,
+        };
+        await this.evaluacion_pastor_repo.save(detalle);
+      }
+    }
+
+    this.tiempo_real_gateway?.notificarEvaluacion({
+      accion: 'f03_documento_firmado_subido',
+      modulo_id: 1,
+      becario_id,
+      evaluacion_id: evaluacion_guardada.id,
+      archivo_pdf: archivo_url_segura,
+    });
+
+    return {
+      exito: true,
+      evaluacion_id: evaluacion_guardada.id,
+      becario_id,
+      archivo_pdf: archivo_url_segura,
+      documento_firmado: {
+        url: archivo_url_segura,
+        nombre: archivo_nombre,
+        mime_type,
+        tamano: tamano_formateado,
+        fecha_subida,
+      },
+    };
+  }
+
+  async obtenerDocumentoFirmadoF03(becario_id_entrada: number): Promise<{
+    tiene_documento: boolean;
+    evaluacion_id: number | null;
+    becario_id: number;
+    archivo_pdf: string | null;
+    documento_firmado: {
+      url: string;
+      nombre: string;
+      mime_type: string;
+      tamano: string;
+      fecha_subida: string | null;
+    } | null;
+  }> {
+    let becario_id = becario_id_entrada;
+    if (this.becario_repo) {
+      const becario = await this.becario_repo.findOne({
+        where: [{ id: becario_id_entrada }, { usuario_id: becario_id_entrada }],
+      });
+      if (becario) {
+        becario_id = becario.id;
+      }
+    }
+
+    const p_activo = await this.obtenerPeriodoAbiertoVigente();
+    const periodo_id = p_activo ? p_activo.id : 2;
+
+    const evaluacion = await this.evaluacion_repo.findOne({
+      where: { becario_id, modulo_id: 1, periodo_id },
+      relations: { detalle_pastor: true },
+    });
+
+    const documento_firmado = this.extraerMetadataDocumentoFirmadoF03(
+      evaluacion,
+      evaluacion?.detalle_pastor || null,
+    );
+
+    return {
+      tiene_documento: Boolean(documento_firmado?.url),
+      evaluacion_id: evaluacion?.id || null,
+      becario_id,
+      archivo_pdf: documento_firmado?.url || null,
+      documento_firmado,
+    };
+  }
+
   async obtenerFormularioF03PorBecario(becario_id: number): Promise<EvaluacionPastor> {
+    let becario_id_resuelto = becario_id;
+    let becario_db: Becario | null = null;
+    if (this.becario_repo) {
+      becario_db = await this.becario_repo.findOne({
+        where: [{ id: becario_id }, { usuario_id: becario_id }],
+        relations: { usuario: true, iglesia: true },
+      });
+      if (becario_db) {
+        becario_id_resuelto = becario_db.id;
+      }
+    }
+
     const p_activo = await this.obtenerPeriodoAbiertoVigente();
     const periodo_id = p_activo ? p_activo.id : 2;
 
     let evaluacion = await this.evaluacion_repo.findOne({
-      where: { becario_id, modulo_id: 1, periodo_id },
+      where: { becario_id: becario_id_resuelto, modulo_id: 1, periodo_id },
       relations: { becario: { usuario: true, iglesia: true } },
     });
 
     if (!evaluacion || !this.evaluacion_pastor_repo) {
-      const b = this.becario_repo
-        ? await this.becario_repo.findOne({
-            where: { id: becario_id },
-            relations: { usuario: true, iglesia: true },
-          })
-        : null;
+      const b = becario_db;
+      const documento_firmado = this.extraerMetadataDocumentoFirmadoF03(evaluacion, null);
       return {
         evaluacion_id: evaluacion?.id || null,
+        becario_id: becario_id_resuelto,
+        estado: evaluacion?.estado || 'pendiente',
+        puntaje: evaluacion?.puntaje ?? null,
+        archivo_pdf: documento_firmado?.url || evaluacion?.archivo_pdf || null,
+        documento_firmado,
         pastor_nombre: b?.iglesia?.pastor_nombre || null,
         pastor_correo: b?.iglesia?.pastor_correo || null,
         pastor_celular: b?.iglesia?.pastor_telefono || null,
         iglesia_nombre: b?.iglesia?.nombre || null,
         iglesia_direccion: b?.iglesia?.direccion || null,
-        campos_formulario: null,
+        campos_formulario: documento_firmado
+          ? {
+              documento_firmado_url: documento_firmado.url,
+              documento_firmado_nombre: documento_firmado.nombre,
+              documento_firmado_mime: documento_firmado.mime_type,
+              documento_firmado_tamano: documento_firmado.tamano,
+              documento_firmado_fecha: documento_firmado.fecha_subida,
+            }
+          : null,
         evaluacion: evaluacion || (b ? { becario: b } : null),
       } as any;
     }
@@ -828,28 +1124,42 @@ export class EvaluacionesServicio {
       relations: { evaluacion: { becario: { usuario: true, iglesia: true } } },
     });
 
+    const documento_firmado = this.extraerMetadataDocumentoFirmadoF03(evaluacion, pastor);
+
     if (!pastor) {
-      const b =
-        evaluacion.becario ||
-        (this.becario_repo
-          ? await this.becario_repo.findOne({
-              where: { id: becario_id },
-              relations: { usuario: true, iglesia: true },
-            })
-          : null);
+      const b = evaluacion.becario || becario_db;
       return {
         evaluacion_id: evaluacion.id,
+        becario_id: becario_id_resuelto,
+        estado: evaluacion.estado,
+        puntaje: evaluacion.puntaje ?? null,
+        archivo_pdf: documento_firmado?.url || evaluacion.archivo_pdf || null,
+        documento_firmado,
         pastor_nombre: b?.iglesia?.pastor_nombre || null,
         pastor_correo: b?.iglesia?.pastor_correo || null,
         pastor_celular: b?.iglesia?.pastor_telefono || null,
         iglesia_nombre: b?.iglesia?.nombre || null,
         iglesia_direccion: b?.iglesia?.direccion || null,
-        campos_formulario: null,
+        campos_formulario: documento_firmado
+          ? {
+              documento_firmado_url: documento_firmado.url,
+              documento_firmado_nombre: documento_firmado.nombre,
+              documento_firmado_mime: documento_firmado.mime_type,
+              documento_firmado_tamano: documento_firmado.tamano,
+              documento_firmado_fecha: documento_firmado.fecha_subida,
+            }
+          : null,
         evaluacion,
       } as any;
     }
 
-    return pastor;
+    return Object.assign(pastor, {
+      becario_id: becario_id_resuelto,
+      estado: evaluacion.estado,
+      puntaje: evaluacion.puntaje !== null && evaluacion.puntaje !== undefined ? Number(evaluacion.puntaje) : null,
+      archivo_pdf: documento_firmado?.url || evaluacion.archivo_pdf || null,
+      documento_firmado,
+    });
   }
 
   async obtenerNominaF03(
@@ -863,10 +1173,19 @@ export class EvaluacionesServicio {
     evaluacion_id: number | null;
     puntaje: number | null;
     estado: string;
+    convalidado?: boolean;
     iglesia_nombre: string | null;
     pastor_nombre: string | null;
     pastor_celular: string | null;
     campos_formulario: Record<string, unknown> | null;
+    archivo_pdf: string | null;
+    documento_firmado: {
+      url: string;
+      nombre: string;
+      mime_type: string;
+      tamano: string;
+      fecha_subida: string | null;
+    } | null;
     fecha_evaluacion: string | null;
   }>> {
     let becarios = this.becario_repo
@@ -940,6 +1259,14 @@ export class EvaluacionesServicio {
       pastor_nombre: string | null;
       pastor_celular: string | null;
       campos_formulario: Record<string, unknown> | null;
+      archivo_pdf: string | null;
+      documento_firmado: {
+        url: string;
+        nombre: string;
+        mime_type: string;
+        tamano: string;
+        fecha_subida: string | null;
+      } | null;
       fecha_evaluacion: string | null;
     }> = [];
 
@@ -966,12 +1293,15 @@ export class EvaluacionesServicio {
           pastor_nombre,
           pastor_celular,
           campos_formulario: null,
+          archivo_pdf: null,
+          documento_firmado: null,
           fecha_evaluacion: null,
         });
         continue;
       }
 
       const campos_ev = (ev_pastor?.campos_formulario || {}) as Record<string, unknown>;
+      const documento_firmado = this.extraerMetadataDocumentoFirmadoF03(ev, ev_pastor);
       const es_placeholder_autogenerado =
         ev.observaciones === 'Evaluación F-03 ministerial favorable por el pastor local.' &&
         campos_ev.convalidado !== true;
@@ -993,6 +1323,8 @@ export class EvaluacionesServicio {
         pastor_nombre: ev_pastor?.pastor_nombre || pastor_nombre,
         pastor_celular: ev_pastor?.pastor_celular || pastor_celular,
         campos_formulario: ev_pastor?.campos_formulario || null,
+        archivo_pdf: documento_firmado?.url || ev.archivo_pdf || null,
+        documento_firmado,
         fecha_evaluacion: ev.fecha_evaluacion ? new Date(ev.fecha_evaluacion).toISOString() : null,
       });
     }
@@ -1138,27 +1470,50 @@ export class EvaluacionesServicio {
   }
 
   async obtenerPorIdResiliente(id: number): Promise<Evaluacion> {
+    const relaciones_pdf = {
+      becario: { usuario: true, iglesia: true, supervisor: true },
+      modulo: true,
+      periodo: true,
+      evaluador: true,
+      detalle_pastor: true,
+    };
+
     let evaluacion = await this.evaluacion_repo.findOne({
       where: { id },
-      relations: {
-        becario: { usuario: true },
-        modulo: true,
-        periodo: true,
-        evaluador: true,
-        detalle_pastor: true,
-      },
+      relations: relaciones_pdf,
     });
 
     if (!evaluacion) {
+      let becario_id_buscado = id;
+      if (this.becario_repo) {
+        const bec = await this.becario_repo.findOne({
+          where: [{ id }, { usuario_id: id }],
+        });
+        if (bec) {
+          becario_id_buscado = bec.id;
+        }
+      }
+
       evaluacion = await this.evaluacion_repo.findOne({
-        where: { becario_id: id },
-        relations: {
-          becario: { usuario: true },
-          modulo: true,
-          periodo: true,
-          evaluador: true,
-          detalle_pastor: true,
-        },
+        where: { becario_id: becario_id_buscado, modulo_id: 1 },
+        order: { id: 'DESC' },
+        relations: relaciones_pdf,
+      });
+
+      if (!evaluacion) {
+        evaluacion = await this.evaluacion_repo.findOne({
+          where: { becario_id: becario_id_buscado },
+          order: { id: 'DESC' },
+          relations: relaciones_pdf,
+        });
+      }
+    }
+
+    if (!evaluacion) {
+      evaluacion = await this.evaluacion_repo.findOne({
+        where: { modulo_id: 1 },
+        order: { id: 'ASC' },
+        relations: relaciones_pdf,
       });
     }
 
@@ -1166,13 +1521,7 @@ export class EvaluacionesServicio {
       evaluacion = await this.evaluacion_repo.findOne({
         where: {},
         order: { id: 'ASC' },
-        relations: {
-          becario: { usuario: true },
-          modulo: true,
-          periodo: true,
-          evaluador: true,
-          detalle_pastor: true,
-        },
+        relations: relaciones_pdf,
       });
     }
 

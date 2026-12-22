@@ -1169,5 +1169,77 @@ describe('EvaluacionesServicio', () => {
         ForbiddenException,
       );
     });
+
+    it('permite subir y consultar el documento F-03 firmado y sellado por la iglesia, y bloquea reemplazo del becario cuando ya fue convalidado', async () => {
+      const becario_usuario: Usuario = { id: 25, rol: Rol.BECARIO } as any;
+      becario_repo.findOne.mockResolvedValue({ id: 8, usuario_id: 25 });
+      periodo_repo.findOne.mockResolvedValue({ id: 2, estado: EstadoPeriodo.ABIERTO });
+      evaluador_repo.findOne.mockResolvedValue({ id: 3, tipo: 'pastor' });
+      evaluacion_repo.findOne.mockResolvedValueOnce(null);
+      evaluacion_repo.create.mockImplementation((d: any) => ({ ...d, id: 210 }));
+      evaluacion_repo.save.mockImplementation((d: any) => Promise.resolve({ ...d, id: d.id || 210 }));
+      evaluacion_pastor_repo.findOne.mockResolvedValue(null);
+
+      const subida = await servicio.subirDocumentoFirmadoF03(
+        {},
+        {
+          originalname: 'F03_Firmado_Iglesia.pdf',
+          filename: 'f03-firmado-123.pdf',
+          mimetype: 'application/pdf',
+          size: 48200,
+          url: '/uploads/f03/f03-firmado-123.pdf',
+        },
+        becario_usuario,
+      );
+
+      expect(subida.exito).toBe(true);
+      expect(subida.becario_id).toBe(8);
+      expect(subida.archivo_pdf).toBe('/uploads/f03/f03-firmado-123.pdf');
+      expect(subida.documento_firmado.nombre).toBe('F03_Firmado_Iglesia.pdf');
+      expect(evaluacion_repo.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          estado: EstadoEvaluacion.BORRADOR,
+          archivo_pdf: '/uploads/f03/f03-firmado-123.pdf',
+        }),
+      );
+
+      evaluacion_repo.findOne.mockResolvedValueOnce({
+        id: 210,
+        becario_id: 8,
+        modulo_id: 1,
+        periodo_id: 2,
+        archivo_pdf: '/uploads/f03/f03-firmado-123.pdf',
+        datos_formulario: {
+          documento_firmado_f03: {
+            url: '/uploads/f03/f03-firmado-123.pdf',
+            nombre: 'F03_Firmado_Iglesia.pdf',
+            mime_type: 'application/pdf',
+            tamano: '47.1 KB',
+            fecha_subida: '2026-12-21T18:00:00.000Z',
+          },
+        },
+      });
+
+      const consulta = await servicio.obtenerDocumentoFirmadoF03(25);
+      expect(consulta.tiene_documento).toBe(true);
+      expect(consulta.archivo_pdf).toBe('/uploads/f03/f03-firmado-123.pdf');
+      expect(consulta.documento_firmado?.nombre).toBe('F03_Firmado_Iglesia.pdf');
+
+      evaluacion_repo.findOne.mockResolvedValueOnce({
+        id: 210,
+        becario_id: 8,
+        modulo_id: 1,
+        periodo_id: 2,
+        estado: EstadoEvaluacion.COMPLETADO,
+      });
+
+      await expect(
+        servicio.subirDocumentoFirmadoF03(
+          {},
+          { originalname: 'nuevo.pdf', url: '/uploads/f03/nuevo.pdf' },
+          becario_usuario,
+        ),
+      ).rejects.toThrow(ConflictException);
+    });
   });
 });

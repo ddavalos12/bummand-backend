@@ -1,7 +1,8 @@
-import { Controller, Get, Param, Query, Res, ParseIntPipe, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Query, Res, ParseIntPipe, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiParam, ApiQuery, ApiResponse, ApiProduces, ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
 import { PdfServicio } from './pdf.servicio';
+import { ExportarF03PdfDto } from './dtos/exportar-f03-pdf.dto';
 import { EvaluacionesServicio } from '../evaluaciones/evaluaciones.servicio';
 import { JwtGuardia } from '../autenticacion/jwt.guardia';
 import { RolesGuardia } from '../autenticacion/roles.guardia';
@@ -46,6 +47,35 @@ export class PdfControlador {
     });
 
     respuesta.end(buffer);
+  }
+
+  @Post('evaluacion-f03')
+  @ApiOperation({
+    summary: 'Generar y descargar Formulario F-03 llenado en PDF (listo para firma del pastor y sello de iglesia)',
+    description: 'Genera el PDF institucional del Formulario F-03 a partir de las respuestas llenadas (antes o después de enviar), con respaldo garantizado en motor puro Node sin devolver 503.',
+  })
+  @ApiProduces('application/pdf')
+  @ApiResponse({
+    status: 200,
+    description: 'Archivo binario del Formulario F-03 listo para imprimir, firmar y sellar.',
+    schema: {
+      type: 'string',
+      format: 'binary',
+    },
+  })
+  async generarFormularioF03DesdeDatos(
+    @Body() dto: ExportarF03PdfDto,
+    @Res() respuesta: Response,
+  ) {
+    const resultado = await this.pdf_servicio.generarPdfEvaluacionF03DesdeDatos(dto);
+
+    respuesta.status(200).set({
+      'Content-Type': 'application/pdf',
+      'Content-Disposition': `attachment; filename=${resultado.nombre_archivo}`,
+      'Content-Length': resultado.bufer.length,
+    });
+
+    respuesta.end(resultado.bufer);
   }
 
   @Get('evento/:id')

@@ -1,0 +1,1419 @@
+import { PDFDocument, PDFFont, PDFPage, rgb, StandardFonts } from 'pdf-lib';
+import type { OpcionesGeneracionPdf } from './navegador-pdf.servicio';
+
+const COLOR_AZUL_OSCURO = rgb(3 / 255, 86 / 255, 131 / 255);
+const COLOR_AZUL_PRIMARIO = rgb(0, 123 / 255, 190 / 255);
+const COLOR_CIELO = rgb(0, 171 / 255, 189 / 255);
+const COLOR_AMARILLO = rgb(255 / 255, 182 / 255, 0);
+const COLOR_FONDO_SUAVE = rgb(248 / 255, 250 / 255, 252 / 255);
+const COLOR_FILA_ALTERNA = rgb(241 / 255, 245 / 255, 249 / 255);
+const COLOR_TEXTO = rgb(26 / 255, 26 / 255, 26 / 255);
+const COLOR_GRIS = rgb(100 / 255, 116 / 255, 139 / 255);
+const COLOR_BORDE = rgb(203 / 255, 213 / 255, 225 / 255);
+const COLOR_BLANCO = rgb(1, 1, 1);
+
+export interface PreguntaRespuestaF03Pdf {
+  numero: string;
+  pregunta: string;
+  respuesta: string;
+}
+
+export interface DatosPdfFormularioF03 {
+  evaluacion_id: number;
+  periodo_nombre: string;
+  estado: string;
+  puntaje_texto: string;
+  becario_nombre: string;
+  becario_ci: string;
+  becario_carrera: string;
+  becario_universidad: string;
+  pastor_nombre: string;
+  pastor_correo: string;
+  pastor_celular: string;
+  iglesia_nombre: string;
+  iglesia_direccion: string;
+  lider_nombre: string;
+  lider_cargo: string;
+  preguntas: PreguntaRespuestaF03Pdf[];
+  observaciones: string;
+  declara_nombre: string;
+  declara_ci: string;
+  declara_conforme: boolean;
+  fecha_emision: string;
+}
+
+export interface ItemAsistenciaMensualPdf {
+  numero: number;
+  fecha: string;
+  tipo: string;
+  hora_ingreso: string;
+  hora_salida: string;
+  horas_hms: string;
+  estado?: string;
+}
+
+export interface DatosPdfAsistenciaMensual {
+  nombre_estudiante: string;
+  ci_estudiante: string;
+  carrera_estudiante: string;
+  universidad_estudiante: string;
+  sede_estudiante: string;
+  supervisor_nombre: string;
+  horario_practica: string;
+  mes_nombre: string;
+  fecha_emision: string;
+  items: ItemAsistenciaMensualPdf[];
+  horas_totales_hms: string;
+  horas_practicas: string;
+  horas_lideres: string;
+  horas_servicio: string;
+}
+
+export interface ItemExpedientePasajesPdf {
+  numero: number;
+  fecha: string;
+  dia_semana: string;
+  tramo: string;
+  origen: string;
+  destino: string;
+  calles_declaradas: string;
+  medio_transporte: string;
+  tipo_actividad: string;
+  tarifa: number;
+}
+
+export interface DatosPdfExpedientePasajes {
+  nombre_estudiante: string;
+  ci_estudiante: string;
+  carrera_estudiante: string;
+  universidad_estudiante: string;
+  sede_estudiante: string;
+  supervisor_nombre: string;
+  mes_nombre: string;
+  fecha_emision: string;
+  items: ItemExpedientePasajesPdf[];
+  total_bruto: number;
+  total_devolucion: number;
+  total_tramos: number;
+}
+
+const ENTIDADES_HTML: Readonly<Record<string, string>> = {
+  '&nbsp;': ' ',
+  '&amp;': '&',
+  '&lt;': '<',
+  '&gt;': '>',
+  '&quot;': '"',
+  '&#39;': "'",
+  '&aacute;': 'á',
+  '&eacute;': 'é',
+  '&iacute;': 'í',
+  '&oacute;': 'ó',
+  '&uacute;': 'ú',
+  '&ntilde;': 'ñ',
+  '&Aacute;': 'Á',
+  '&Eacute;': 'É',
+  '&Iacute;': 'Í',
+  '&Oacute;': 'Ó',
+  '&Uacute;': 'Ú',
+  '&Ntilde;': 'Ñ',
+  '&uuml;': 'ü',
+  '&Uuml;': 'Ü',
+  '&deg;': '°',
+  '&middot;': '·',
+  '&bull;': '-',
+  '&mdash;': '-',
+  '&ndash;': '-',
+  '&rarr;': '->',
+  '&larr;': '<-',
+};
+
+export function sanitizarWinAnsi(valor: unknown, defecto = ''): string {
+  let texto = String(valor ?? defecto);
+  for (const [entidad, reemplazo] of Object.entries(ENTIDADES_HTML)) {
+    texto = texto.split(entidad).join(reemplazo);
+  }
+  texto = texto
+    .replace(/&#(\d+);/g, (_, codigo: string) => {
+      const num = Number(codigo);
+      return Number.isFinite(num) ? String.fromCharCode(num) : '';
+    })
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/[→➔➜]/g, '->')
+    .replace(/[←]/g, '<-')
+    .replace(/[—–]/g, '-')
+    .replace(/[“”]/g, '"')
+    .replace(/[‘’]/g, "'")
+    .replace(/[•·]/g, '-')
+    .replace(/[✓✔]/g, '[x]')
+    .replace(/[✗✘]/g, '[ ]')
+    .replace(/\r?\n/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  let salida = '';
+  for (let i = 0; i < texto.length; i++) {
+    const code = texto.charCodeAt(i);
+    if ((code >= 0x20 && code <= 0x7e) || (code >= 0xa0 && code <= 0xff)) {
+      salida += texto[i];
+    } else {
+      salida += ' ';
+    }
+  }
+  return salida.replace(/\s+/g, ' ').trim();
+}
+
+function envolverTextoPorAncho(
+  texto: string,
+  fuente: PDFFont,
+  tamano: number,
+  ancho_max: number,
+): string[] {
+  const limpio = sanitizarWinAnsi(texto);
+  if (!limpio) return ['-'];
+
+  const palabras = limpio.split(' ');
+  const lineas: string[] = [];
+  let linea_actual = '';
+
+  for (const palabra of palabras) {
+    const candidato = linea_actual ? `${linea_actual} ${palabra}` : palabra;
+    if (fuente.widthOfTextAtSize(candidato, tamano) <= ancho_max) {
+      linea_actual = candidato;
+      continue;
+    }
+
+    if (linea_actual) {
+      lineas.push(linea_actual);
+      linea_actual = '';
+    }
+
+    if (fuente.widthOfTextAtSize(palabra, tamano) <= ancho_max) {
+      linea_actual = palabra;
+    } else {
+      let trozo = '';
+      for (const caracter of palabra) {
+        if (fuente.widthOfTextAtSize(trozo + caracter, tamano) <= ancho_max) {
+          trozo += caracter;
+        } else {
+          if (trozo) lineas.push(trozo);
+          trozo = caracter;
+        }
+      }
+      linea_actual = trozo;
+    }
+  }
+
+  if (linea_actual) {
+    lineas.push(linea_actual);
+  }
+  return lineas.length > 0 ? lineas : ['-'];
+}
+
+function dibujarMembretePagina(
+  pagina: PDFPage,
+  fuente_regular: PDFFont,
+  fuente_negrita: PDFFont,
+  titulo: string,
+  subtitulo: string,
+  etiqueta_derecha: string,
+): number {
+  const { width, height } = pagina.getSize();
+  const margen_x = 36;
+
+  pagina.drawRectangle({
+    x: 0,
+    y: height - 52,
+    width,
+    height: 52,
+    color: COLOR_AZUL_OSCURO,
+  });
+  pagina.drawRectangle({
+    x: 0,
+    y: height - 56,
+    width,
+    height: 4,
+    color: COLOR_AMARILLO,
+  });
+
+  pagina.drawText('FUNDACION DIACONIA FRIF-IFD', {
+    x: margen_x,
+    y: height - 24,
+    size: 11,
+    font: fuente_negrita,
+    color: COLOR_BLANCO,
+  });
+  pagina.drawText('SISTEMA BUMAN-D - GESTION INTEGRAL DE BECAS', {
+    x: margen_x,
+    y: height - 38,
+    size: 8,
+    font: fuente_regular,
+    color: rgb(224 / 255, 242 / 255, 254 / 255),
+  });
+
+  const texto_der = sanitizarWinAnsi(etiqueta_derecha);
+  const ancho_der = fuente_regular.widthOfTextAtSize(texto_der, 8);
+  pagina.drawText(texto_der, {
+    x: Math.max(margen_x, width - margen_x - ancho_der),
+    y: height - 31,
+    size: 8,
+    font: fuente_regular,
+    color: COLOR_BLANCO,
+  });
+
+  const lineas_titulo = envolverTextoPorAncho(
+    titulo,
+    fuente_negrita,
+    12,
+    width - margen_x * 2,
+  );
+  let y_cursor = height - 74;
+  for (const linea of lineas_titulo) {
+    pagina.drawText(linea, {
+      x: margen_x,
+      y: y_cursor,
+      size: 12,
+      font: fuente_negrita,
+      color: COLOR_AZUL_OSCURO,
+    });
+    y_cursor -= 15;
+  }
+
+  const lineas_sub = envolverTextoPorAncho(
+    subtitulo,
+    fuente_regular,
+    8.5,
+    width - margen_x * 2,
+  );
+  for (const linea of lineas_sub) {
+    pagina.drawText(linea, {
+      x: margen_x,
+      y: y_cursor,
+      size: 8.5,
+      font: fuente_regular,
+      color: COLOR_GRIS,
+    });
+    y_cursor -= 11;
+  }
+
+  return y_cursor - 6;
+}
+
+function agregarPieNumeracion(
+  documento: PDFDocument,
+  fuente_regular: PDFFont,
+  texto_pie: string,
+): void {
+  const paginas = documento.getPages();
+  const total = paginas.length;
+  for (let i = 0; i < total; i++) {
+    const pagina = paginas[i];
+    const { width } = pagina.getSize();
+    pagina.drawRectangle({
+      x: 0,
+      y: 0,
+      width,
+      height: 22,
+      color: COLOR_FONDO_SUAVE,
+    });
+    const linea = sanitizarWinAnsi(`${texto_pie} - Pagina ${i + 1} de ${total}`);
+    const ancho = fuente_regular.widthOfTextAtSize(linea, 7);
+    pagina.drawText(linea, {
+      x: (width - ancho) / 2,
+      y: 8,
+      size: 7,
+      font: fuente_regular,
+      color: COLOR_GRIS,
+    });
+  }
+}
+
+export async function generarPdfFormularioF03Nativo(
+  datos: DatosPdfFormularioF03,
+): Promise<Buffer> {
+  const doc = await PDFDocument.create();
+  const fuente_regular = await doc.embedFont(StandardFonts.Helvetica);
+  const fuente_negrita = await doc.embedFont(StandardFonts.HelveticaBold);
+  const ancho_pagina = 595.28;
+  const alto_pagina = 841.89;
+  const margen_x = 36;
+  const ancho_contenido = ancho_pagina - margen_x * 2;
+
+  let pagina = doc.addPage([ancho_pagina, alto_pagina]);
+  let y = dibujarMembretePagina(
+    pagina,
+    fuente_regular,
+    fuente_negrita,
+    'FORMULARIO F-03: EVALUACION PASTORAL DEL BECARIO',
+    `Programa de Becas - Escuela de Lideres BUMAN-D | Periodo: ${datos.periodo_nombre} | Estado: ${datos.estado.toUpperCase()}`,
+    `Emision: ${datos.fecha_emision}`,
+  );
+
+  const asegurarEspacio = (necesario: number): void => {
+    if (y - necesario < 42) {
+      pagina = doc.addPage([ancho_pagina, alto_pagina]);
+      y = dibujarMembretePagina(
+        pagina,
+        fuente_regular,
+        fuente_negrita,
+        'FORMULARIO F-03: EVALUACION PASTORAL DEL BECARIO (CONT.)',
+        `Becario: ${datos.becario_nombre} | Iglesia: ${datos.iglesia_nombre}`,
+        `Emision: ${datos.fecha_emision}`,
+      );
+    }
+  };
+
+  const dibujarTituloSeccion = (texto: string): void => {
+    asegurarEspacio(26);
+    pagina.drawRectangle({
+      x: margen_x,
+      y: y - 16,
+      width: ancho_contenido,
+      height: 18,
+      color: COLOR_AZUL_OSCURO,
+    });
+    pagina.drawText(sanitizarWinAnsi(texto), {
+      x: margen_x + 8,
+      y: y - 11,
+      size: 8.8,
+      font: fuente_negrita,
+      color: COLOR_BLANCO,
+    });
+    y -= 24;
+  };
+
+  const dibujarParesMetadatos = (
+    pares: Array<[string, string]>,
+  ): void => {
+    const mitad = ancho_contenido / 2 - 4;
+    for (let i = 0; i < pares.length; i += 2) {
+      const izq = pares[i];
+      const der = pares[i + 1];
+      const lineas_izq = envolverTextoPorAncho(
+        `${izq[0]}: ${izq[1] || 'Sin registrar'}`,
+        fuente_regular,
+        8.5,
+        mitad - 12,
+      );
+      const lineas_der = der
+        ? envolverTextoPorAncho(
+            `${der[0]}: ${der[1] || 'Sin registrar'}`,
+            fuente_regular,
+            8.5,
+            mitad - 12,
+          )
+        : [];
+      const max_lineas = Math.max(lineas_izq.length, lineas_der.length, 1);
+      const alto_fila = max_lineas * 11 + 8;
+
+      asegurarEspacio(alto_fila + 4);
+      pagina.drawRectangle({
+        x: margen_x,
+        y: y - alto_fila,
+        width: ancho_contenido,
+        height: alto_fila,
+        color: COLOR_FONDO_SUAVE,
+        borderColor: COLOR_BORDE,
+        borderWidth: 0.6,
+      });
+
+      let y_linea = y - 11;
+      for (const l of lineas_izq) {
+        pagina.drawText(l, {
+          x: margen_x + 6,
+          y: y_linea,
+          size: 8.5,
+          font: fuente_regular,
+          color: COLOR_TEXTO,
+        });
+        y_linea -= 11;
+      }
+
+      if (der) {
+        let y_der = y - 11;
+        for (const l of lineas_der) {
+          pagina.drawText(l, {
+            x: margen_x + mitad + 10,
+            y: y_der,
+            size: 8.5,
+            font: fuente_regular,
+            color: COLOR_TEXTO,
+          });
+          y_der -= 11;
+        }
+      }
+
+      y -= alto_fila + 2;
+    }
+    y -= 6;
+  };
+
+  dibujarTituloSeccion('I. DATOS DEL PASTOR, CONGREGACION Y BECARIO');
+  dibujarParesMetadatos([
+    ['Becario', datos.becario_nombre],
+    ['C.I. Becario', datos.becario_ci],
+    ['Carrera', `${datos.becario_carrera} (${datos.becario_universidad})`],
+    ['Calificacion Modulo 1', datos.puntaje_texto],
+    ['Pastor Evaluador', datos.pastor_nombre],
+    ['Correo Pastor', datos.pastor_correo],
+    ['Celular Pastor', datos.pastor_celular],
+    ['Iglesia Local', datos.iglesia_nombre],
+    ['Direccion Iglesia', datos.iglesia_direccion],
+    ['Lider / Cargo', `${datos.lider_nombre || '-'} (${datos.lider_cargo || '-'})`],
+  ]);
+
+  dibujarTituloSeccion('II. REFERENCIAS Y RESPUESTAS DEL FORMULARIO F-03');
+
+  for (let idx = 0; idx < datos.preguntas.length; idx++) {
+    const item = datos.preguntas[idx];
+    const encabezado_preg = `${item.numero}. ${item.pregunta}`;
+    const lineas_preg = envolverTextoPorAncho(
+      encabezado_preg,
+      fuente_negrita,
+      8.2,
+      ancho_contenido - 14,
+    );
+    const lineas_resp = envolverTextoPorAncho(
+      item.respuesta || 'Sin respuesta registrada.',
+      fuente_regular,
+      8.5,
+      ancho_contenido - 14,
+    );
+
+    const alto_bloque = lineas_preg.length * 10.5 + lineas_resp.length * 11 + 12;
+    asegurarEspacio(alto_bloque + 4);
+
+    pagina.drawRectangle({
+      x: margen_x,
+      y: y - alto_bloque,
+      width: ancho_contenido,
+      height: alto_bloque,
+      color: idx % 2 === 0 ? COLOR_BLANCO : COLOR_FONDO_SUAVE,
+      borderColor: COLOR_BORDE,
+      borderWidth: 0.5,
+    });
+
+    let y_texto = y - 11;
+    for (const lp of lineas_preg) {
+      pagina.drawText(lp, {
+        x: margen_x + 7,
+        y: y_texto,
+        size: 8.2,
+        font: fuente_negrita,
+        color: COLOR_AZUL_OSCURO,
+      });
+      y_texto -= 10.5;
+    }
+    for (const lr of lineas_resp) {
+      pagina.drawText(lr, {
+        x: margen_x + 7,
+        y: y_texto,
+        size: 8.5,
+        font: fuente_regular,
+        color: COLOR_TEXTO,
+      });
+      y_texto -= 11;
+    }
+
+    y -= alto_bloque + 3;
+  }
+
+  if (datos.observaciones && datos.observaciones.trim()) {
+    const lineas_obs = envolverTextoPorAncho(
+      datos.observaciones,
+      fuente_regular,
+      8.5,
+      ancho_contenido - 14,
+    );
+    const alto_obs = lineas_obs.length * 11 + 22;
+    asegurarEspacio(alto_obs + 6);
+    pagina.drawRectangle({
+      x: margen_x,
+      y: y - alto_obs,
+      width: ancho_contenido,
+      height: alto_obs,
+      color: COLOR_FONDO_SUAVE,
+      borderColor: COLOR_CIELO,
+      borderWidth: 0.7,
+    });
+    pagina.drawText('OBSERVACIONES ADICIONALES:', {
+      x: margen_x + 7,
+      y: y - 12,
+      size: 8.2,
+      font: fuente_negrita,
+      color: COLOR_AZUL_OSCURO,
+    });
+    let y_o = y - 24;
+    for (const lo of lineas_obs) {
+      pagina.drawText(lo, {
+        x: margen_x + 7,
+        y: y_o,
+        size: 8.5,
+        font: fuente_regular,
+        color: COLOR_TEXTO,
+      });
+      y_o -= 11;
+    }
+    y -= alto_obs + 8;
+  }
+
+  dibujarTituloSeccion('III. DECLARACION JURADA');
+  const texto_jurado =
+    'Como pastor de la congregacion del/la becario, declaro bajo fe de verdad que todos los datos y valoraciones proporcionados en el presente Formulario F-03 son veridicos.';
+  const lineas_jurado = envolverTextoPorAncho(
+    texto_jurado,
+    fuente_regular,
+    8.5,
+    ancho_contenido - 14,
+  );
+  const alto_jurado = lineas_jurado.length * 11 + 36;
+  asegurarEspacio(alto_jurado + 8);
+
+  pagina.drawRectangle({
+    x: margen_x,
+    y: y - alto_jurado,
+    width: ancho_contenido,
+    height: alto_jurado,
+    color: COLOR_FONDO_SUAVE,
+    borderColor: COLOR_BORDE,
+    borderWidth: 0.7,
+  });
+
+  let y_j = y - 12;
+  for (const lj of lineas_jurado) {
+    pagina.drawText(lj, {
+      x: margen_x + 7,
+      y: y_j,
+      size: 8.5,
+      font: fuente_regular,
+      color: COLOR_TEXTO,
+    });
+    y_j -= 11;
+  }
+  const conformidad = datos.declara_conforme
+    ? '[X] Declaracion jurada aceptada'
+    : '[ ] Declaracion jurada pendiente';
+  pagina.drawText(
+    sanitizarWinAnsi(
+      `Nombre del Pastor: ${datos.declara_nombre || datos.pastor_nombre || '-'}   |   C.I.: ${datos.declara_ci || '-'}`,
+    ),
+    {
+      x: margen_x + 7,
+      y: y_j - 4,
+      size: 8.5,
+      font: fuente_negrita,
+      color: COLOR_AZUL_OSCURO,
+    },
+  );
+  pagina.drawText(sanitizarWinAnsi(conformidad), {
+    x: margen_x + 7,
+    y: y_j - 16,
+    size: 8.2,
+    font: fuente_regular,
+    color: COLOR_TEXTO,
+  });
+  y -= alto_jurado + 10;
+
+  dibujarTituloSeccion('IV. FIRMA DEL PASTOR Y SELLO OFICIAL DE LA IGLESIA');
+  asegurarEspacio(135);
+
+  const ancho_caja = (ancho_contenido - 14) / 2;
+  const alto_caja = 104;
+
+  pagina.drawRectangle({
+    x: margen_x,
+    y: y - alto_caja,
+    width: ancho_caja,
+    height: alto_caja,
+    color: COLOR_BLANCO,
+    borderColor: COLOR_AZUL_OSCURO,
+    borderWidth: 0.9,
+  });
+  pagina.drawLine({
+    start: { x: margen_x + 22, y: y - 64 },
+    end: { x: margen_x + ancho_caja - 22, y: y - 64 },
+    thickness: 0.8,
+    color: COLOR_TEXTO,
+  });
+  const etiqueta_firma = 'FIRMA DEL PASTOR';
+  const w_firma = fuente_negrita.widthOfTextAtSize(etiqueta_firma, 8.5);
+  pagina.drawText(etiqueta_firma, {
+    x: margen_x + (ancho_caja - w_firma) / 2,
+    y: y - 76,
+    size: 8.5,
+    font: fuente_negrita,
+    color: COLOR_AZUL_OSCURO,
+  });
+  const nombre_firma = sanitizarWinAnsi(
+    datos.declara_nombre || datos.pastor_nombre || 'Nombre y Apellido del Pastor',
+  );
+  const w_nf = fuente_regular.widthOfTextAtSize(nombre_firma, 7.8);
+  pagina.drawText(nombre_firma, {
+    x: margen_x + Math.max(8, (ancho_caja - w_nf) / 2),
+    y: y - 88,
+    size: 7.8,
+    font: fuente_regular,
+    color: COLOR_GRIS,
+  });
+  const ci_firma = sanitizarWinAnsi(`C.I.: ${datos.declara_ci || '_________________'}`);
+  const w_ci = fuente_regular.widthOfTextAtSize(ci_firma, 7.5);
+  pagina.drawText(ci_firma, {
+    x: margen_x + Math.max(8, (ancho_caja - w_ci) / 2),
+    y: y - 98,
+    size: 7.5,
+    font: fuente_regular,
+    color: COLOR_GRIS,
+  });
+
+  const x_sello = margen_x + ancho_caja + 14;
+  pagina.drawRectangle({
+    x: x_sello,
+    y: y - alto_caja,
+    width: ancho_caja,
+    height: alto_caja,
+    color: COLOR_FONDO_SUAVE,
+    borderColor: COLOR_AZUL_PRIMARIO,
+    borderWidth: 0.9,
+  });
+  const etiqueta_sello = 'SELLO DE LA IGLESIA';
+  const w_sello = fuente_negrita.widthOfTextAtSize(etiqueta_sello, 8.5);
+  pagina.drawText(etiqueta_sello, {
+    x: x_sello + (ancho_caja - w_sello) / 2,
+    y: y - 16,
+    size: 8.5,
+    font: fuente_negrita,
+    color: COLOR_AZUL_OSCURO,
+  });
+  const texto_espacio = '(Espacio reservado para sello oficial)';
+  const w_esp = fuente_regular.widthOfTextAtSize(texto_espacio, 7.2);
+  pagina.drawText(texto_espacio, {
+    x: x_sello + (ancho_caja - w_esp) / 2,
+    y: y - 54,
+    size: 7.2,
+    font: fuente_regular,
+    color: COLOR_GRIS,
+  });
+  const texto_fecha = 'Fecha de firma y sello: ____ / ____ / ________';
+  const w_f = fuente_regular.widthOfTextAtSize(texto_fecha, 7.6);
+  pagina.drawText(texto_fecha, {
+    x: x_sello + (ancho_caja - w_f) / 2,
+    y: y - 92,
+    size: 7.6,
+    font: fuente_regular,
+    color: COLOR_TEXTO,
+  });
+
+  y -= alto_caja + 12;
+  const nota_entrega =
+    'Instruccion: Imprima este formulario, solicite la firma del pastor y el sello oficial de la iglesia, y vuelva a subir el documento firmado (PDF o foto) en el Modulo 01 (F-03) del Sistema BUMAN-D.';
+  for (const linea of envolverTextoPorAncho(
+    nota_entrega,
+    fuente_regular,
+    7.5,
+    ancho_contenido,
+  )) {
+    pagina.drawText(linea, {
+      x: margen_x,
+      y,
+      size: 7.5,
+      font: fuente_regular,
+      color: COLOR_GRIS,
+    });
+    y -= 10;
+  }
+
+  agregarPieNumeracion(
+    doc,
+    fuente_regular,
+    `Formulario F-03 Oficial BUMAN-D | Expediente #${datos.evaluacion_id}`,
+  );
+
+  return Buffer.from(await doc.save());
+}
+
+export async function generarPdfAsistenciaMensualNativo(
+  datos: DatosPdfAsistenciaMensual,
+): Promise<Buffer> {
+  const doc = await PDFDocument.create();
+  const fuente_regular = await doc.embedFont(StandardFonts.Helvetica);
+  const fuente_negrita = await doc.embedFont(StandardFonts.HelveticaBold);
+  const ancho_pagina = 595.28;
+  const alto_pagina = 841.89;
+  const margen_x = 36;
+  const ancho_contenido = ancho_pagina - margen_x * 2;
+
+  let pagina = doc.addPage([ancho_pagina, alto_pagina]);
+  let y = dibujarMembretePagina(
+    pagina,
+    fuente_regular,
+    fuente_negrita,
+    'INFORME MENSUAL DEL BECARIO UNIVERSITARIO BUMAN-D',
+    `Apoyo al trabajo de Diaconia IFD segun convenio de apoyo economico | Periodo: ${datos.mes_nombre}`,
+    `La Paz, ${datos.fecha_emision}`,
+  );
+
+  const caja_alto = 78;
+  pagina.drawRectangle({
+    x: margen_x,
+    y: y - caja_alto,
+    width: ancho_contenido,
+    height: caja_alto,
+    color: COLOR_FONDO_SUAVE,
+    borderColor: COLOR_BORDE,
+    borderWidth: 0.7,
+  });
+  pagina.drawText('DATOS PERSONALES', {
+    x: margen_x + 10,
+    y: y - 14,
+    size: 9,
+    font: fuente_negrita,
+    color: COLOR_AZUL_OSCURO,
+  });
+
+  const lineas_datos = [
+    `Nombre: ${datos.nombre_estudiante}   (C.I.: ${datos.ci_estudiante})`,
+    `Lugar de apoyo: ${datos.sede_estudiante}`,
+    `Area / Carrera: ${datos.carrera_estudiante} (${datos.universidad_estudiante})`,
+    `Nombre de Encargado(a): ${datos.supervisor_nombre}`,
+    `Horario de Practica: ${datos.horario_practica}`,
+  ];
+  let y_d = y - 27;
+  for (const l of lineas_datos) {
+    pagina.drawText(sanitizarWinAnsi(l).slice(0, 100), {
+      x: margen_x + 10,
+      y: y_d,
+      size: 8.2,
+      font: fuente_regular,
+      color: COLOR_TEXTO,
+    });
+    y_d -= 11.5;
+  }
+  y -= caja_alto + 14;
+
+  const columnas: Array<{ titulo: string; ancho: number }> = [
+    { titulo: 'NRO.', ancho: 34 },
+    { titulo: 'FECHA', ancho: 82 },
+    { titulo: 'ACTIVIDAD', ancho: 131 },
+    { titulo: 'HORA INGRESO', ancho: 92 },
+    { titulo: 'HORA SALIDA', ancho: 92 },
+    { titulo: 'TOTAL HORAS', ancho: 92 },
+  ];
+
+  const dibujarEncabezadoTabla = (): void => {
+    pagina.drawRectangle({
+      x: margen_x,
+      y: y - 20,
+      width: ancho_contenido,
+      height: 20,
+      color: COLOR_AZUL_OSCURO,
+    });
+    let x_col = margen_x;
+    for (const col of columnas) {
+      const w_txt = fuente_negrita.widthOfTextAtSize(col.titulo, 7.8);
+      pagina.drawText(col.titulo, {
+        x: x_col + Math.max(4, (col.ancho - w_txt) / 2),
+        y: y - 13,
+        size: 7.8,
+        font: fuente_negrita,
+        color: COLOR_BLANCO,
+      });
+      x_col += col.ancho;
+    }
+    y -= 20;
+  };
+
+  dibujarEncabezadoTabla();
+
+  const filas =
+    datos.items.length > 0
+      ? datos.items
+      : [
+          {
+            numero: 0,
+            fecha: '-',
+            tipo: 'Sin marcaciones en el periodo',
+            hora_ingreso: '-',
+            hora_salida: '-',
+            horas_hms: '00:00:00',
+          },
+        ];
+
+  for (let i = 0; i < filas.length; i++) {
+    const fila = filas[i];
+    if (y - 20 < 95) {
+      pagina = doc.addPage([ancho_pagina, alto_pagina]);
+      y = dibujarMembretePagina(
+        pagina,
+        fuente_regular,
+        fuente_negrita,
+        'INFORME MENSUAL DE ASISTENCIA (CONTINUACION)',
+        `Nombre: ${datos.nombre_estudiante} | Encargado(a): ${datos.supervisor_nombre}`,
+        `Periodo: ${datos.mes_nombre}`,
+      );
+      dibujarEncabezadoTabla();
+    }
+
+    const alto_fila = 18;
+    pagina.drawRectangle({
+      x: margen_x,
+      y: y - alto_fila,
+      width: ancho_contenido,
+      height: alto_fila,
+      color: i % 2 === 0 ? COLOR_BLANCO : COLOR_FILA_ALTERNA,
+      borderColor: COLOR_BORDE,
+      borderWidth: 0.4,
+    });
+
+    const salida_mostrada =
+      !fila.hora_salida || fila.hora_salida === '—' || fila.hora_salida === '-'
+        ? fila.numero > 0 && fila.tipo !== 'Escuela de Líderes'
+          ? 'Sin salida'
+          : '-'
+        : fila.hora_salida;
+
+    const valores = [
+      fila.numero > 0 ? String(fila.numero) : '-',
+      fila.fecha,
+      fila.tipo,
+      fila.hora_ingreso || '-',
+      salida_mostrada,
+      fila.horas_hms || '00:00:00',
+    ];
+
+    let x_col = margen_x;
+    for (let c = 0; c < columnas.length; c++) {
+      const col = columnas[c];
+      const txt = sanitizarWinAnsi(valores[c]).slice(0, 26);
+      const fuente_celda = c === 5 ? fuente_negrita : fuente_regular;
+      const w_txt = fuente_celda.widthOfTextAtSize(txt, 8);
+      pagina.drawText(txt, {
+        x: x_col + Math.max(4, (col.ancho - w_txt) / 2),
+        y: y - 12,
+        size: 8,
+        font: fuente_celda,
+        color: c === 5 ? COLOR_AZUL_OSCURO : COLOR_TEXTO,
+      });
+      x_col += col.ancho;
+    }
+
+    y -= alto_fila;
+  }
+
+  if (y - 95 < 40) {
+    pagina = doc.addPage([ancho_pagina, alto_pagina]);
+    y = alto_pagina - 60;
+  }
+
+  pagina.drawRectangle({
+    x: margen_x,
+    y: y - 24,
+    width: ancho_contenido,
+    height: 24,
+    color: rgb(239 / 255, 246 / 255, 255 / 255),
+    borderColor: COLOR_AZUL_OSCURO,
+    borderWidth: 0.8,
+  });
+  pagina.drawText('TOTAL HORAS ACUMULADAS:', {
+    x: margen_x + 280,
+    y: y - 15,
+    size: 8.8,
+    font: fuente_negrita,
+    color: COLOR_AZUL_OSCURO,
+  });
+  const txt_total = sanitizarWinAnsi(datos.horas_totales_hms);
+  const w_tot = fuente_negrita.widthOfTextAtSize(txt_total, 10);
+  pagina.drawText(txt_total, {
+    x: margen_x + ancho_contenido - 46 - w_tot / 2,
+    y: y - 15.5,
+    size: 10,
+    font: fuente_negrita,
+    color: COLOR_AZUL_OSCURO,
+  });
+  y -= 36;
+
+  pagina.drawText(
+    sanitizarWinAnsi(
+      `Desglose: Practicas ${datos.horas_practicas}  |  Escuela de Lideres ${datos.horas_lideres}  |  Acciones de Servicio ${datos.horas_servicio}`,
+    ),
+    {
+      x: margen_x,
+      y,
+      size: 7.6,
+      font: fuente_regular,
+      color: COLOR_GRIS,
+    },
+  );
+
+  const y_firma = Math.max(72, y - 58);
+  const ancho_linea = 190;
+  const x_izq = margen_x + 30;
+  const x_der = ancho_pagina - margen_x - 30 - ancho_linea;
+
+  pagina.drawLine({
+    start: { x: x_izq, y: y_firma },
+    end: { x: x_izq + ancho_linea, y: y_firma },
+    thickness: 0.9,
+    color: COLOR_TEXTO,
+  });
+  const nom_est = sanitizarWinAnsi(datos.nombre_estudiante);
+  const w_est = fuente_negrita.widthOfTextAtSize(nom_est, 8);
+  pagina.drawText(nom_est, {
+    x: x_izq + Math.max(0, (ancho_linea - w_est) / 2),
+    y: y_firma - 12,
+    size: 8,
+    font: fuente_negrita,
+    color: COLOR_TEXTO,
+  });
+  const lbl_est = 'Firma del Estudiante';
+  const w_le = fuente_regular.widthOfTextAtSize(lbl_est, 7.6);
+  pagina.drawText(lbl_est, {
+    x: x_izq + (ancho_linea - w_le) / 2,
+    y: y_firma - 23,
+    size: 7.6,
+    font: fuente_regular,
+    color: COLOR_GRIS,
+  });
+
+  pagina.drawLine({
+    start: { x: x_der, y: y_firma },
+    end: { x: x_der + ancho_linea, y: y_firma },
+    thickness: 0.9,
+    color: COLOR_TEXTO,
+  });
+  const nom_sup = sanitizarWinAnsi(datos.supervisor_nombre);
+  const w_sup = fuente_negrita.widthOfTextAtSize(nom_sup, 8);
+  pagina.drawText(nom_sup, {
+    x: x_der + Math.max(0, (ancho_linea - w_sup) / 2),
+    y: y_firma - 12,
+    size: 8,
+    font: fuente_negrita,
+    color: COLOR_TEXTO,
+  });
+  const lbl_sup = 'Responsable Asignado';
+  const w_ls = fuente_regular.widthOfTextAtSize(lbl_sup, 7.6);
+  pagina.drawText(lbl_sup, {
+    x: x_der + (ancho_linea - w_ls) / 2,
+    y: y_firma - 23,
+    size: 7.6,
+    font: fuente_regular,
+    color: COLOR_GRIS,
+  });
+
+  agregarPieNumeracion(
+    doc,
+    fuente_regular,
+    'Informe Mensual de Asistencia BUMAN-D - Fundacion Diaconia FRIF-IFD',
+  );
+
+  return Buffer.from(await doc.save());
+}
+
+export async function generarPdfExpedientePasajesNativo(
+  datos: DatosPdfExpedientePasajes,
+): Promise<Buffer> {
+  const doc = await PDFDocument.create();
+  const fuente_regular = await doc.embedFont(StandardFonts.Helvetica);
+  const fuente_negrita = await doc.embedFont(StandardFonts.HelveticaBold);
+  const ancho_pagina = 841.89;
+  const alto_pagina = 595.28;
+  const margen_x = 36;
+  const ancho_contenido = ancho_pagina - margen_x * 2;
+
+  let pagina = doc.addPage([ancho_pagina, alto_pagina]);
+  let y = dibujarMembretePagina(
+    pagina,
+    fuente_regular,
+    fuente_negrita,
+    'FORMULARIO PARA CONTABILIDAD Y RSD - EXPEDIENTE DE PASAJES',
+    `Liquidacion mensual del 80% de pasajes sin descuento de multas | Periodo: ${datos.mes_nombre}`,
+    `Emision: ${datos.fecha_emision}`,
+  );
+
+  pagina.drawRectangle({
+    x: margen_x,
+    y: y - 48,
+    width: ancho_contenido,
+    height: 48,
+    color: COLOR_FONDO_SUAVE,
+    borderColor: COLOR_BORDE,
+    borderWidth: 0.7,
+  });
+  pagina.drawText(
+    sanitizarWinAnsi(`ESTUDIANTE: ${datos.nombre_estudiante.toUpperCase()}   |   C.I.: ${datos.ci_estudiante}`),
+    {
+      x: margen_x + 10,
+      y: y - 16,
+      size: 9,
+      font: fuente_negrita,
+      color: COLOR_AZUL_OSCURO,
+    },
+  );
+  pagina.drawText(
+    sanitizarWinAnsi(
+      `Carrera: ${datos.carrera_estudiante} (${datos.universidad_estudiante})   |   Sede: ${datos.sede_estudiante}`,
+    ),
+    {
+      x: margen_x + 10,
+      y: y - 30,
+      size: 8,
+      font: fuente_regular,
+      color: COLOR_TEXTO,
+    },
+  );
+  pagina.drawText(
+    sanitizarWinAnsi(`Mentor / Encargado(a) Asignado(a): ${datos.supervisor_nombre}`),
+    {
+      x: margen_x + 10,
+      y: y - 42,
+      size: 8,
+      font: fuente_regular,
+      color: COLOR_TEXTO,
+    },
+  );
+  y -= 58;
+
+  const columnas = [
+    { titulo: '#', ancho: 28 },
+    { titulo: 'FECHA', ancho: 74 },
+    { titulo: 'TRAMO', ancho: 54 },
+    { titulo: 'TRANSPORTE', ancho: 78 },
+    { titulo: 'RECORRIDO DECLARADO', ancho: 320 },
+    { titulo: 'ACTIVIDAD', ancho: 86 },
+    { titulo: 'TARIFA (100%)', ancho: 65 },
+    { titulo: 'SUBSIDIO (80%)', ancho: 65 },
+  ];
+
+  const dibujarCabecera = (): void => {
+    pagina.drawRectangle({
+      x: margen_x,
+      y: y - 19,
+      width: ancho_contenido,
+      height: 19,
+      color: COLOR_AZUL_OSCURO,
+    });
+    let x_col = margen_x;
+    for (const col of columnas) {
+      pagina.drawText(col.titulo, {
+        x: x_col + 4,
+        y: y - 12.5,
+        size: 7.4,
+        font: fuente_negrita,
+        color: COLOR_BLANCO,
+      });
+      x_col += col.ancho;
+    }
+    y -= 19;
+  };
+
+  dibujarCabecera();
+
+  const filas = datos.items.length > 0 ? datos.items : [];
+  if (filas.length === 0) {
+    pagina.drawRectangle({
+      x: margen_x,
+      y: y - 22,
+      width: ancho_contenido,
+      height: 22,
+      color: COLOR_BLANCO,
+      borderColor: COLOR_BORDE,
+      borderWidth: 0.5,
+    });
+    pagina.drawText('Sin recorridos reembolsables registrados en el periodo seleccionado.', {
+      x: margen_x + 12,
+      y: y - 14,
+      size: 8.5,
+      font: fuente_regular,
+      color: COLOR_GRIS,
+    });
+    y -= 24;
+  } else {
+    for (let i = 0; i < filas.length; i++) {
+      const it = filas[i];
+      if (y - 20 < 95) {
+        pagina = doc.addPage([ancho_pagina, alto_pagina]);
+        y = dibujarMembretePagina(
+          pagina,
+          fuente_regular,
+          fuente_negrita,
+          'EXPEDIENTE DE PASAJES (CONTINUACION)',
+          `Estudiante: ${datos.nombre_estudiante} | Periodo: ${datos.mes_nombre}`,
+          `Emision: ${datos.fecha_emision}`,
+        );
+        dibujarCabecera();
+      }
+
+      const alto_fila = 18;
+      pagina.drawRectangle({
+        x: margen_x,
+        y: y - alto_fila,
+        width: ancho_contenido,
+        height: alto_fila,
+        color: i % 2 === 0 ? COLOR_BLANCO : COLOR_FILA_ALTERNA,
+        borderColor: COLOR_BORDE,
+        borderWidth: 0.4,
+      });
+
+      const subsidio_fila = Math.round(Math.round(it.tarifa * 100) * 80 / 100) / 100;
+      const ruta_texto = `${it.origen} -> ${it.destino}`;
+      const celdas = [
+        String(it.numero),
+        it.fecha,
+        it.tramo,
+        it.medio_transporte,
+        ruta_texto,
+        it.tipo_actividad,
+        `Bs ${it.tarifa.toFixed(2)}`,
+        `Bs ${subsidio_fila.toFixed(2)}`,
+      ];
+
+      let x_col = margen_x;
+      for (let c = 0; c < columnas.length; c++) {
+        const col = columnas[c];
+        const max_chars = c === 4 ? 54 : 18;
+        const txt = sanitizarWinAnsi(celdas[c]).slice(0, max_chars);
+        pagina.drawText(txt, {
+          x: x_col + 4,
+          y: y - 12,
+          size: 7.5,
+          font: c >= 6 ? fuente_negrita : fuente_regular,
+          color: c === 7 ? COLOR_AZUL_OSCURO : COLOR_TEXTO,
+        });
+        x_col += col.ancho;
+      }
+      y -= alto_fila;
+    }
+  }
+
+  if (y - 95 < 35) {
+    pagina = doc.addPage([ancho_pagina, alto_pagina]);
+    y = alto_pagina - 60;
+  }
+
+  y -= 8;
+  pagina.drawRectangle({
+    x: margen_x,
+    y: y - 34,
+    width: ancho_contenido,
+    height: 34,
+    color: COLOR_AZUL_OSCURO,
+  });
+  pagina.drawText(
+    sanitizarWinAnsi(
+      `TOTAL (100%): Bs ${datos.total_bruto.toFixed(2)} (${datos.total_tramos} Tramos)   |   80% RECONOCIDO: Bs ${datos.total_devolucion.toFixed(2)}   |   LIQUIDO PAGABLE (NETO RSD): Bs ${datos.total_devolucion.toFixed(2)}`,
+    ),
+    {
+      x: margen_x + 12,
+      y: y - 20,
+      size: 9.2,
+      font: fuente_negrita,
+      color: COLOR_BLANCO,
+    },
+  );
+
+  const y_firma = Math.max(60, y - 78);
+  const ancho_linea = 220;
+  const x_izq = margen_x + 60;
+  const x_der = ancho_pagina - margen_x - 60 - ancho_linea;
+
+  pagina.drawLine({
+    start: { x: x_izq, y: y_firma },
+    end: { x: x_izq + ancho_linea, y: y_firma },
+    thickness: 0.9,
+    color: COLOR_TEXTO,
+  });
+  pagina.drawText(sanitizarWinAnsi(datos.supervisor_nombre), {
+    x: x_izq + 10,
+    y: y_firma - 12,
+    size: 8.2,
+    font: fuente_negrita,
+    color: COLOR_TEXTO,
+  });
+  pagina.drawText('MENTOR ASIGNADO BUMAND', {
+    x: x_izq + 10,
+    y: y_firma - 23,
+    size: 7.4,
+    font: fuente_regular,
+    color: COLOR_GRIS,
+  });
+
+  pagina.drawLine({
+    start: { x: x_der, y: y_firma },
+    end: { x: x_der + ancho_linea, y: y_firma },
+    thickness: 0.9,
+    color: COLOR_TEXTO,
+  });
+  pagina.drawText('Directiva Diaconia FRIF-IFD', {
+    x: x_der + 10,
+    y: y_firma - 12,
+    size: 8.2,
+    font: fuente_negrita,
+    color: COLOR_TEXTO,
+  });
+  pagina.drawText('CONFORMIDAD INSTITUCIONAL', {
+    x: x_der + 10,
+    y: y_firma - 23,
+    size: 7.4,
+    font: fuente_regular,
+    color: COLOR_GRIS,
+  });
+
+  agregarPieNumeracion(
+    doc,
+    fuente_regular,
+    'Formulario para Contabilidad y RSD - Expediente de Pasajes BUMAN-D',
+  );
+
+  return Buffer.from(await doc.save());
+}
+
+interface BloqueHtmlExtraido {
+  tipo: 'titulo' | 'subtitulo' | 'fila' | 'texto';
+  texto: string;
+}
+
+function extraerBloquesHtmlParaNativo(html: string): BloqueHtmlExtraido[] {
+  const limpio = html
+    .replace(/<head[\s\S]*?<\/head>/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ');
+
+  const bloques: BloqueHtmlExtraido[] = [];
+  const patron = /<(h1|h2|h3|tr|p|li|div)[^>]*>([\s\S]*?)<\/\1>/gi;
+  let match: RegExpExecArray | null;
+
+  while ((match = patron.exec(limpio)) !== null) {
+    const etiqueta = match[1].toLowerCase();
+    const contenido = match[2];
+
+    if (etiqueta === 'div' && /<(h1|h2|h3|tr|p|li|table|div)/i.test(contenido)) {
+      continue;
+    }
+
+    if (etiqueta === 'tr') {
+      const celdas: string[] = [];
+      const patron_celda = /<(th|td)[^>]*>([\s\S]*?)<\/\1>/gi;
+      let celda: RegExpExecArray | null;
+      while ((celda = patron_celda.exec(contenido)) !== null) {
+        const txt = sanitizarWinAnsi(celda[2]);
+        if (txt) celdas.push(txt);
+      }
+      if (celdas.length > 0) {
+        bloques.push({ tipo: 'fila', texto: celdas.join('  |  ') });
+      }
+    } else {
+      const txt = sanitizarWinAnsi(contenido);
+      if (txt) {
+        const tipo =
+          etiqueta === 'h1'
+            ? 'titulo'
+            : etiqueta === 'h2' || etiqueta === 'h3'
+              ? 'subtitulo'
+              : 'texto';
+        bloques.push({ tipo, texto: txt });
+      }
+    }
+  }
+
+  if (bloques.length === 0) {
+    const plano = sanitizarWinAnsi(limpio);
+    if (plano) {
+      bloques.push({ tipo: 'texto', texto: plano });
+    }
+  }
+
+  return bloques;
+}
+
+export async function generarPdfGenericoDesdeHtmlNativo(
+  html: string,
+  opciones?: OpcionesGeneracionPdf,
+): Promise<Buffer> {
+  const doc = await PDFDocument.create();
+  const fuente_regular = await doc.embedFont(StandardFonts.Helvetica);
+  const fuente_negrita = await doc.embedFont(StandardFonts.HelveticaBold);
+  const es_landscape = Boolean(opciones?.landscape);
+  const ancho_pagina = es_landscape ? 841.89 : 595.28;
+  const alto_pagina = es_landscape ? 595.28 : 841.89;
+  const margen_x = 36;
+  const ancho_contenido = ancho_pagina - margen_x * 2;
+
+  const bloques = extraerBloquesHtmlParaNativo(html);
+  const primer_titulo =
+    bloques.find((b) => b.tipo === 'titulo')?.texto || 'REPORTE OFICIAL BUMAN-D';
+
+  let pagina = doc.addPage([ancho_pagina, alto_pagina]);
+  let y = dibujarMembretePagina(
+    pagina,
+    fuente_regular,
+    fuente_negrita,
+    primer_titulo,
+    'Documento institucional emitido por el Sistema BUMAN-D',
+    new Date().toLocaleDateString('es-BO'),
+  );
+
+  for (const bloque of bloques) {
+    const tamano =
+      bloque.tipo === 'titulo' ? 10.5 : bloque.tipo === 'subtitulo' ? 9.5 : 8.2;
+    const fuente =
+      bloque.tipo === 'titulo' || bloque.tipo === 'subtitulo'
+        ? fuente_negrita
+        : fuente_regular;
+    const color =
+      bloque.tipo === 'titulo' || bloque.tipo === 'subtitulo'
+        ? COLOR_AZUL_OSCURO
+        : COLOR_TEXTO;
+
+    const lineas = envolverTextoPorAncho(
+      bloque.texto,
+      fuente,
+      tamano,
+      ancho_contenido - 8,
+    );
+
+    for (const linea of lineas) {
+      if (y - (tamano + 6) < 34) {
+        pagina = doc.addPage([ancho_pagina, alto_pagina]);
+        y = dibujarMembretePagina(
+          pagina,
+          fuente_regular,
+          fuente_negrita,
+          primer_titulo,
+          'Continuacion del documento institucional BUMAN-D',
+          new Date().toLocaleDateString('es-BO'),
+        );
+      }
+
+      if (bloque.tipo === 'fila') {
+        pagina.drawRectangle({
+          x: margen_x,
+          y: y - tamano - 3,
+          width: ancho_contenido,
+          height: tamano + 5,
+          color: COLOR_FONDO_SUAVE,
+          borderColor: COLOR_BORDE,
+          borderWidth: 0.3,
+        });
+      }
+
+      pagina.drawText(linea, {
+        x: margen_x + 4,
+        y: y - tamano,
+        size: tamano,
+        font: fuente,
+        color,
+      });
+      y -= tamano + 5;
+    }
+
+    if (bloque.tipo === 'titulo' || bloque.tipo === 'subtitulo') {
+      y -= 3;
+    }
+  }
+
+  agregarPieNumeracion(
+    doc,
+    fuente_regular,
+    'Sistema Informatico BUMAN-D - Fundacion Diaconia FRIF-IFD',
+  );
+
+  return Buffer.from(await doc.save());
+}

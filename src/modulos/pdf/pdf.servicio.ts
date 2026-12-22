@@ -1,7 +1,18 @@
-import { Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, Between, LessThanOrEqual, MoreThanOrEqual } from 'typeorm';
 import { NavegadorPdfServicio, OpcionesGeneracionPdf } from './navegador-pdf.servicio';
+import {
+  DatosPdfAsistenciaMensual,
+  DatosPdfExpedientePasajes,
+  DatosPdfFormularioF03,
+  generarPdfAsistenciaMensualNativo,
+  generarPdfExpedientePasajesNativo,
+  generarPdfFormularioF03Nativo,
+  generarPdfGenericoDesdeHtmlNativo,
+  PreguntaRespuestaF03Pdf,
+} from './generador-pdf-nativo.utilidad';
+import { ExportarF03PdfDto } from './dtos/exportar-f03-pdf.dto';
 import { Evento } from '../eventos/entidades/evento.entidad';
 import { AsistenciaEvento } from '../eventos/entidades/asistencia-evento.entidad';
 import { RegistroAsistencia, TipoAsistencia } from '../asistencia/entidades/registro-asistencia.entidad';
@@ -225,6 +236,7 @@ export function separarNombresYApellidos(nombre_completo: string): {
 
 @Injectable()
 export class PdfServicio {
+  private readonly registrador = new Logger(PdfServicio.name);
   private navegador_pdf_respaldo?: NavegadorPdfServicio;
 
   constructor(
@@ -272,61 +284,429 @@ export class PdfServicio {
   async generarPdf(
     html: string,
     opciones?: OpcionesGeneracionPdf,
+    respaldo_nativo?: () => Promise<Buffer>,
   ): Promise<Buffer> {
-    return this.obtenerNavegadorPdfServicio().generarPdfDesdeHtml(html, opciones);
+    try {
+      return await this.obtenerNavegadorPdfServicio().generarPdfDesdeHtml(html, opciones);
+    } catch (error) {
+      const mensaje = error instanceof Error ? error.message : String(error);
+      this.registrador.warn(
+        `Chromium no disponible (${mensaje}); generando PDF con motor nativo pdf-lib sin devolver 503.`,
+      );
+      if (respaldo_nativo) {
+        return respaldo_nativo();
+      }
+      return generarPdfGenericoDesdeHtmlNativo(html, opciones);
+    }
   }
 
-  async generarPdfEvaluacionF03(evaluacion: any): Promise<Buffer> {
-    const modulo_nombre = evaluacion.modulo?.nombre || 'Liderazgo en la Iglesia (Formulario F-03)';
-    const periodo_nombre = evaluacion.periodo?.nombre || 'Gestión II-2026';
-    const evaluador_nombre = evaluacion.evaluador?.nombre || 'Sin evaluador';
-    const evaluador_tipo = evaluacion.evaluador?.tipo || 'Mentor';
-    const respuestas = evaluacion.detalle_pastor?.campos_formulario || {};
+  private escaparHtmlSeguro(valor: unknown, defecto = ''): string {
+    return String(valor ?? defecto)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
 
-    const html = `
-      <html>
+  construirDatosPdfFormularioF03(evaluacion: any): DatosPdfFormularioF03 {
+    const detalle = evaluacion?.detalle_pastor || {};
+    const campos = (detalle?.campos_formulario || evaluacion?.campos_formulario || {}) as Record<string, unknown>;
+    const textoCampo = (...claves: string[]): string => {
+      for (const clave of claves) {
+        const valor = campos[clave] ?? evaluacion?.[clave] ?? detalle?.[clave];
+        if (valor !== undefined && valor !== null && String(valor).trim() !== '') {
+          return String(valor).trim();
+        }
+      }
+      return '';
+    };
+
+    const becario_nombre =
+      evaluacion?.becario?.usuario?.nombre ||
+      evaluacion?.becario?.nombre ||
+      evaluacion?.becario_nombre ||
+      textoCampo('becario_nombre') ||
+      'Estudiante BUMAN-D';
+    const becario_ci =
+      evaluacion?.becario?.ci ||
+      evaluacion?.becario_ci ||
+      textoCampo('becario_ci') ||
+      'S/N';
+    const becario_carrera =
+      evaluacion?.becario?.carrera || 'Sin especificar';
+    const becario_universidad =
+      evaluacion?.becario?.universidad || 'Sin especificar';
+
+    const pastor_nombre =
+      detalle?.pastor_nombre ||
+      evaluacion?.pastor_nombre ||
+      textoCampo('pastor_nombre') ||
+      evaluacion?.evaluador?.nombre ||
+      'Sin registrar';
+    const pastor_correo =
+      detalle?.pastor_correo ||
+      evaluacion?.pastor_correo ||
+      textoCampo('pastor_correo') ||
+      'Sin registrar';
+    const pastor_celular =
+      detalle?.pastor_celular ||
+      evaluacion?.pastor_celular ||
+      textoCampo('pastor_celular') ||
+      'Sin registrar';
+    const iglesia_nombre =
+      detalle?.iglesia_nombre ||
+      evaluacion?.iglesia_nombre ||
+      evaluacion?.becario?.iglesia?.nombre ||
+      textoCampo('iglesia_nombre') ||
+      'Sin congregación registrada';
+    const iglesia_direccion =
+      detalle?.iglesia_direccion ||
+      evaluacion?.iglesia_direccion ||
+      evaluacion?.becario?.iglesia?.direccion ||
+      textoCampo('iglesia_direccion') ||
+      'Sin dirección registrada';
+    const lider_nombre = textoCampo('lider_nombre');
+    const lider_cargo = textoCampo('lider_cargo');
+
+    const cargo_ocupado = textoCampo('ocupa_cargo', 'cargo_iglesia');
+    const cargo_detalle = textoCampo('cargo_actual', 'cargo_2025', 'p4_actividades');
+    const texto_cargo =
+      cargo_ocupado && cargo_detalle
+        ? `${cargo_ocupado} (${cargo_detalle})`
+        : cargo_ocupado || cargo_detalle || 'Sin especificar';
+
+    const preguntas: PreguntaRespuestaF03Pdf[] = [
+      {
+        numero: '1',
+        pregunta: 'Nombre del becario universitario',
+        respuesta: becario_nombre,
+      },
+      {
+        numero: '2',
+        pregunta: '¿Con qué frecuencia el becario asiste a la iglesia?',
+        respuesta: textoCampo('frecuencia_asistencia', 'frecuencia', 'p5_puntualidad') || 'Sin responder',
+      },
+      {
+        numero: '3',
+        pregunta: '¿Demuestra compromiso con el Señor y la Iglesia?',
+        respuesta: textoCampo('demuestra_compromiso', 'compromiso', 'p7_actitud') || 'Sin responder',
+      },
+      {
+        numero: '4',
+        pregunta: '¿Ocupa actualmente algún cargo en la iglesia?',
+        respuesta: texto_cargo,
+      },
+      {
+        numero: '5',
+        pregunta: '¿Hasta el momento cómo ha cumplido con sus cargos?',
+        respuesta: textoCampo('cumplimiento_cargos', 'cumplimiento') || 'Sin responder',
+      },
+      {
+        numero: '6',
+        pregunta: '¿Demuestra convicción al llamado de Dios? Explicación',
+        respuesta: textoCampo('conviccion_llamado', 'p1_conviccion') || 'Sin responder',
+      },
+      {
+        numero: '7',
+        pregunta: '¿En qué áreas demuestra ejemplo en la congregación?',
+        respuesta: textoCampo('ejemplo_congregacion', 'p2_ejemplo') || 'Sin responder',
+      },
+      {
+        numero: '8',
+        pregunta: '¿Demuestra compromiso con las capacitaciones y estudios bíblicos?',
+        respuesta: textoCampo('compromiso_capacitaciones', 'p3_capacitaciones') || 'Sin responder',
+      },
+      {
+        numero: '9',
+        pregunta: '¿Cómo es su testimonio como cristiano dentro y fuera de la iglesia?',
+        respuesta: textoCampo('testimonio_cristiano', 'p8_testimonio') || 'Sin responder',
+      },
+      {
+        numero: '10',
+        pregunta: '¿Cómo se relaciona con los demás miembros y líderes?',
+        respuesta: textoCampo('relacion_miembros', 'p9_relacion_miembros') || 'Sin responder',
+      },
+      {
+        numero: '11',
+        pregunta: '¿Se encuentra desarrollando o mentoreando a nuevos líderes?',
+        respuesta: textoCampo('desarrollo_nuevos_lideres', 'p6_liderazgo') || 'Sin responder',
+      },
+      {
+        numero: '12',
+        pregunta: 'Fortalezas y áreas por mejorar (debilidades) del becario',
+        respuesta: `Fortalezas: ${textoCampo('fortalezas', 'p10_fortalezas') || 'Sin registrar'} | Debilidades: ${textoCampo('debilidades', 'p11_debilidades', 'p12_aspectos_mejorar') || 'Sin registrar'}`,
+      },
+      {
+        numero: '13',
+        pregunta: '¿Cuál es su opinión general acerca del becario?',
+        respuesta:
+          textoCampo('opinion_general', 'p13_recomendacion') ||
+          evaluacion?.observaciones ||
+          'Sin responder',
+      },
+    ];
+
+    const declara_nombre = textoCampo('declara_nombre') || pastor_nombre;
+    const declara_ci = textoCampo('declara_ci', 'declaracion_ci') || '';
+    const declara_conforme = Boolean(
+      campos.declara_conforme ??
+        campos.declara_aceptada ??
+        evaluacion?.declara_conforme ??
+        evaluacion?.declara_aceptada ??
+        Boolean(declara_ci),
+    );
+
+    const puntaje_val = evaluacion?.puntaje;
+    const puntaje_texto =
+      puntaje_val !== null && puntaje_val !== undefined && !Number.isNaN(Number(puntaje_val))
+        ? `${Number(puntaje_val).toFixed(1)} / 20 pts`
+        : 'Pendiente de calificación';
+
+    const fecha_bo = obtenerFechaHoraBolivia();
+    const fecha_emision = `${String(fecha_bo.dia).padStart(2, '0')}/${String(fecha_bo.mes).padStart(2, '0')}/${fecha_bo.anio}`;
+
+    return {
+      evaluacion_id: Number(evaluacion?.id || evaluacion?.evaluacion_id || 0),
+      periodo_nombre: evaluacion?.periodo?.nombre || evaluacion?.periodo || 'Periodo Activo',
+      estado: String(evaluacion?.estado || 'PENDIENTE'),
+      puntaje_texto,
+      becario_nombre,
+      becario_ci,
+      becario_carrera,
+      becario_universidad,
+      pastor_nombre,
+      pastor_correo,
+      pastor_celular,
+      iglesia_nombre,
+      iglesia_direccion,
+      lider_nombre,
+      lider_cargo,
+      preguntas,
+      observaciones: String(evaluacion?.observaciones || '').trim(),
+      declara_nombre,
+      declara_ci,
+      declara_conforme,
+      fecha_emision,
+    };
+  }
+
+  generarPdfEvaluacionF03Html(datos: DatosPdfFormularioF03): string {
+    const e = (v: unknown) => this.escaparHtmlSeguro(v);
+    const filas_preguntas = datos.preguntas
+      .map(
+        (item, idx) => `
+          <tr style="background:${idx % 2 === 0 ? '#FFFFFF' : '#F8FAFC'};">
+            <td style="width:28px;text-align:center;font-weight:700;color:#035683;">${e(item.numero)}</td>
+            <td style="width:42%;font-weight:600;color:#1A1A1A;">${e(item.pregunta)}</td>
+            <td style="color:#1A1A1A;">${e(item.respuesta)}</td>
+          </tr>
+        `,
+      )
+      .join('');
+
+    return `
+      <!DOCTYPE html>
+      <html lang="es">
         <head>
+          <meta charset="UTF-8" />
+          <title>Formulario F-03 - ${e(datos.becario_nombre)}</title>
           <style>
-            body { font-family: 'Helvetica', sans-serif; padding: 40px; color: #063A6B; }
-            h1 { color: #17B4C4; border-bottom: 2px solid #E3DCCB; padding-bottom: 10px; }
-            .badge { display: inline-block; padding: 4px 8px; border-radius: 4px; font-size: 12px; background: #E3F9FA; color: #17B4C4; font-weight: bold; }
-            .section { margin-top: 30px; }
-            table { width: 100%; border-collapse: collapse; margin-top: 20px; }
-            th, td { border: 1px solid #E3DCCB; padding: 10px; text-align: left; }
-            th { background: #f9f9f9; color: #063A6B; }
-            .trazabilidad-box { margin-top: 40px; padding: 12px 16px; background: #f4f8fb; border: 1px solid #d9e6f2; border-radius: 6px; font-size: 12px; }
+            @page { size: A4 portrait; margin: 12mm 14mm; }
+            * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+            body { font-family: 'Segoe UI', Helvetica, Arial, sans-serif; color: #1A1A1A; margin: 0; font-size: 10px; line-height: 1.38; }
+            .membrete { background: #035683; color: #FFFFFF; padding: 12px 16px; border-bottom: 4px solid #FFB600; border-radius: 10px 10px 0 0; display: flex; justify-content: space-between; align-items: center; }
+            .membrete h1 { margin: 0; font-size: 14px; letter-spacing: 0.4px; }
+            .membrete p { margin: 2px 0 0; font-size: 9px; opacity: 0.9; }
+            .titulo-doc { margin: 10px 0 8px; padding: 8px 12px; background: #F8FAFC; border: 1px solid #E5E7EB; border-left: 4px solid #00ABBD; border-radius: 8px; }
+            .titulo-doc h2 { margin: 0; font-size: 13px; color: #035683; }
+            .titulo-doc span { font-size: 9px; color: #64748B; }
+            .seccion-titulo { background: #035683; color: #FFFFFF; font-size: 9.5px; font-weight: 700; padding: 5px 10px; border-radius: 6px; margin: 10px 0 6px; text-transform: uppercase; letter-spacing: 0.3px; }
+            .grid-meta { width: 100%; border-collapse: collapse; margin-bottom: 6px; }
+            .grid-meta td { border: 1px solid #E5E7EB; padding: 5px 8px; background: #F8FAFC; width: 50%; vertical-align: top; }
+            .lbl { font-weight: 700; color: #035683; }
+            table.preguntas { width: 100%; border-collapse: collapse; margin-top: 4px; }
+            table.preguntas th, table.preguntas td { border: 1px solid #CBD5E1; padding: 6px 8px; vertical-align: top; }
+            table.preguntas th { background: #007BBE; color: #FFFFFF; font-size: 9px; text-transform: uppercase; }
+            .declaracion { background: #F8FAFC; border: 1px solid #CBD5E1; border-radius: 8px; padding: 10px 12px; margin-top: 6px; }
+            .bloque-firmas { display: table; width: 100%; table-layout: fixed; margin-top: 10px; border-spacing: 12px 0; page-break-inside: avoid; }
+            .caja-firma { display: table-cell; border: 1.2px solid #035683; border-radius: 10px; padding: 12px; height: 112px; vertical-align: bottom; text-align: center; background: #FFFFFF; }
+            .caja-sello { display: table-cell; border: 1.2px dashed #007BBE; border-radius: 10px; padding: 12px; height: 112px; vertical-align: space-between; text-align: center; background: #F8FAFC; }
+            .linea-firma { border-top: 1px solid #1A1A1A; margin: 48px 16px 6px; }
+            .nota-instruccion { margin-top: 8px; font-size: 8.5px; color: #475569; text-align: center; background: #EFF6FF; border: 1px solid #BFDBFE; border-radius: 6px; padding: 6px 10px; }
           </style>
         </head>
         <body>
-          <h1>Formulario F-03: Reporte de Evaluación Pastoral - BUMAND</h1>
-          <p><strong>Becario:</strong> ${evaluacion.becario?.usuario?.nombre || evaluacion.becario?.nombre || 'Estudiante BUMAND'}</p>
-          <p><strong>Módulo:</strong> ${modulo_nombre}</p>
-          <p><strong>Periodo:</strong> ${periodo_nombre}</p>
-          <p><strong>Evaluador:</strong> ${evaluador_nombre} (${evaluador_tipo})</p>
-          <p><strong>Puntaje:</strong> ${evaluacion.puntaje !== null && evaluacion.puntaje !== undefined ? evaluacion.puntaje : '0 / 100'}</p>
-          <p><strong>Estado:</strong> <span class="badge">${(evaluacion.estado || 'PENDIENTE').toUpperCase()}</span></p>
-
-          <div class="section">
-            <h3>Respuestas / Formulario Estructurado</h3>
-            <table>
-              <tr><th>Campo / Ítem</th><th>Valoración</th></tr>
-              ${Object.entries(respuestas).length > 0 ? Object.entries(respuestas).map(([key, val]) => `<tr><td>${key}</td><td>${val}</td></tr>`).join('') : '<tr><td colspan="2" style="text-align:center;color:#64748b;">Sin respuestas registradas en el formulario F-03.</td></tr>'}
-            </table>
+          <div class="membrete">
+            <div>
+              <h1>FUNDACIÓN DIACONÍA FRIF-IFD · PROGRAMA BUMAN-D</h1>
+              <p>Sistema Integral de Becas Universitarias — Módulo 01 (Liderazgo en la Iglesia)</p>
+            </div>
+            <div style="text-align:right;font-size:9px;">
+              <strong>Emisión:</strong> ${e(datos.fecha_emision)}<br/>
+              <strong>Periodo:</strong> ${e(datos.periodo_nombre)}
+            </div>
           </div>
 
-          <div class="section">
-            <h3>Observaciones del Evaluador</h3>
-            <p>${evaluacion.observaciones || 'Sin observaciones registradas.'}</p>
+          <div class="titulo-doc">
+            <h2>FORMULARIO F-03: EVALUACIÓN PASTORAL DEL BECARIO</h2>
+            <span>Estado: <strong>${e(datos.estado.toUpperCase())}</strong> · Calificación Módulo 1: <strong>${e(datos.puntaje_texto)}</strong></span>
           </div>
 
-          <div class="trazabilidad-box">
-            <strong>Revisado / Aprobado en sistema por:</strong> ${evaluador_nombre} (${evaluador_tipo}) · Fecha y Hora de emisión: ${new Date().toLocaleString('es-BO')}
+          <div class="seccion-titulo">I. Datos del Pastor, Congregación y Becario</div>
+          <table class="grid-meta">
+            <tr>
+              <td><span class="lbl">Becario:</span> ${e(datos.becario_nombre)}</td>
+              <td><span class="lbl">C.I. Becario:</span> ${e(datos.becario_ci)}</td>
+            </tr>
+            <tr>
+              <td><span class="lbl">Carrera / Univ.:</span> ${e(datos.becario_carrera)} (${e(datos.becario_universidad)})</td>
+              <td><span class="lbl">Iglesia Local:</span> ${e(datos.iglesia_nombre)}</td>
+            </tr>
+            <tr>
+              <td><span class="lbl">Pastor Evaluador:</span> ${e(datos.pastor_nombre)}</td>
+              <td><span class="lbl">Correo del Pastor:</span> ${e(datos.pastor_correo)}</td>
+            </tr>
+            <tr>
+              <td><span class="lbl">Celular del Pastor:</span> ${e(datos.pastor_celular)}</td>
+              <td><span class="lbl">Dirección Iglesia:</span> ${e(datos.iglesia_direccion)}</td>
+            </tr>
+            <tr>
+              <td><span class="lbl">Líder de Congregación:</span> ${e(datos.lider_nombre || 'Sin registrar')}</td>
+              <td><span class="lbl">Cargo del Líder:</span> ${e(datos.lider_cargo || 'Sin registrar')}</td>
+            </tr>
+          </table>
+
+          <div class="seccion-titulo">II. Referencias y Respuestas del Formulario F-03</div>
+          <table class="preguntas">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Pregunta / Criterio Ministerial</th>
+                <th>Respuesta del Pastor</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${filas_preguntas}
+            </tbody>
+          </table>
+
+          ${
+            datos.observaciones
+              ? `<div class="declaracion"><span class="lbl">Observaciones adicionales:</span> ${e(datos.observaciones)}</div>`
+              : ''
+          }
+
+          <div class="seccion-titulo">III. Declaración Jurada</div>
+          <div class="declaracion">
+            <p style="margin:0 0 6px;">Como pastor de la congregación del/la becario, declaro que todos los datos proporcionados en el presente Formulario F-03 son verídicos.</p>
+            <p style="margin:0;">
+              <span class="lbl">Nombre del Pastor:</span> ${e(datos.declara_nombre)} &nbsp;|&nbsp;
+              <span class="lbl">C.I. del Pastor:</span> ${e(datos.declara_ci || 'Sin registrar')} &nbsp;|&nbsp;
+              <strong>${datos.declara_conforme ? '[X] Declaración aceptada' : '[ ] Pendiente'}</strong>
+            </p>
+          </div>
+
+          <div class="seccion-titulo">IV. Firma del Pastor y Sello Oficial de la Iglesia</div>
+          <div class="bloque-firmas">
+            <div class="caja-firma">
+              <div class="linea-firma"></div>
+              <div style="font-weight:700;color:#035683;font-size:9.5px;">FIRMA DEL PASTOR</div>
+              <div style="font-size:8.5px;color:#475569;">${e(datos.declara_nombre || datos.pastor_nombre)}</div>
+              <div style="font-size:8px;color:#64748B;">C.I.: ${e(datos.declara_ci || '_________________')}</div>
+            </div>
+            <div class="caja-sello">
+              <div style="font-weight:700;color:#035683;font-size:9.5px;margin-bottom:26px;">SELLO DE LA IGLESIA</div>
+              <div style="font-size:8px;color:#94A3B8;margin-bottom:26px;">(Espacio reservado para sello oficial)</div>
+              <div style="font-size:8.5px;color:#1A1A1A;font-weight:600;">Fecha: ____ / ____ / ________</div>
+            </div>
+          </div>
+
+          <div class="nota-instruccion">
+            Una vez impreso, firmado por el pastor y sellado por la iglesia local, escanee o fotografíe este documento y súbalo en el apartado <strong>Módulo 01 · F-03</strong> del Sistema BUMAN-D (app móvil o página web).
           </div>
         </body>
       </html>
     `;
+  }
 
-    return await this.generarPdf(html);
+  async generarPdfEvaluacionF03(evaluacion: any): Promise<Buffer> {
+    const datos_f03 = this.construirDatosPdfFormularioF03(evaluacion);
+    const html = this.generarPdfEvaluacionF03Html(datos_f03);
+    return this.generarPdf(
+      html,
+      {
+        format: 'A4',
+        landscape: false,
+        margin: { top: '12mm', right: '14mm', bottom: '12mm', left: '14mm' },
+      },
+      () => generarPdfFormularioF03Nativo(datos_f03),
+    );
+  }
+
+  async generarPdfEvaluacionF03DesdeDatos(
+    dto: ExportarF03PdfDto,
+  ): Promise<{ bufer: Buffer; nombre_archivo: string }> {
+    let becario: Becario | null = null;
+    if (dto.becario_id && this.becario_repo) {
+      becario = await this.becario_repo.findOne({
+        where: [{ id: dto.becario_id }, { usuario_id: dto.becario_id }],
+        relations: { usuario: true, iglesia: true, supervisor: true },
+      });
+    }
+
+    const evaluacion_sintetica = {
+      id: dto.evaluacion_id || dto.becario_id || 0,
+      becario_id: becario?.id || dto.becario_id || 0,
+      becario: becario || {
+        nombre: dto.becario_nombre || 'Estudiante BUMAN-D',
+        ci: dto.becario_ci || 'S/N',
+        carrera: 'Sin especificar',
+        universidad: 'Sin especificar',
+      },
+      becario_nombre: dto.becario_nombre,
+      becario_ci: dto.becario_ci,
+      periodo: { nombre: dto.periodo || 'Periodo Activo' },
+      estado: dto.estado || 'borrador',
+      puntaje: dto.puntaje ?? null,
+      observaciones: dto.observaciones || '',
+      declara_nombre: dto.declara_nombre,
+      declara_ci: dto.declara_ci,
+      declara_conforme: dto.declara_conforme ?? dto.declara_aceptada,
+      detalle_pastor: {
+        pastor_nombre: dto.pastor_nombre,
+        pastor_correo: dto.pastor_correo,
+        pastor_celular: dto.pastor_celular,
+        iglesia_nombre: dto.iglesia_nombre,
+        iglesia_direccion: dto.iglesia_direccion,
+        campos_formulario: {
+          ...(dto.campos_formulario || {}),
+          ...(dto.lider_nombre ? { lider_nombre: dto.lider_nombre } : {}),
+          ...(dto.lider_cargo ? { lider_cargo: dto.lider_cargo } : {}),
+          ...(dto.declara_nombre ? { declara_nombre: dto.declara_nombre } : {}),
+          ...(dto.declara_ci ? { declara_ci: dto.declara_ci } : {}),
+          ...(dto.declara_conforme !== undefined
+            ? { declara_conforme: dto.declara_conforme }
+            : {}),
+          ...(dto.declara_aceptada !== undefined
+            ? { declara_aceptada: dto.declara_aceptada }
+            : {}),
+        },
+      },
+    };
+
+    const bufer = await this.generarPdfEvaluacionF03(evaluacion_sintetica);
+    const nombre_base = (
+      becario?.usuario?.nombre ||
+      becario?.nombre ||
+      dto.becario_nombre ||
+      `Becario_${dto.becario_id || 'F03'}`
+    ).replace(/[^a-zA-Z0-9_-]/g, '_');
+
+    return {
+      bufer,
+      nombre_archivo: `Formulario_F03_${nombre_base}.pdf`,
+    };
   }
 
   async generarActaEventoPdf(evento_id: number): Promise<Buffer> {
@@ -1560,10 +1940,30 @@ export class PdfServicio {
       dias_unicos,
     });
 
-    const bufer = await this.generarPdf(html, {
-      landscape: true,
-      margin: { top: '8mm', right: '10mm', bottom: '8mm', left: '10mm' },
-    });
+    const fecha_bo_pasajes = obtenerFechaHoraBolivia();
+    const datos_nativo_pasajes: DatosPdfExpedientePasajes = {
+      nombre_estudiante,
+      ci_estudiante,
+      carrera_estudiante,
+      universidad_estudiante,
+      sede_estudiante,
+      supervisor_nombre,
+      mes_nombre,
+      fecha_emision: `${String(fecha_bo_pasajes.dia).padStart(2, '0')}/${String(fecha_bo_pasajes.mes).padStart(2, '0')}/${fecha_bo_pasajes.anio}`,
+      items: items_render,
+      total_bruto,
+      total_devolucion,
+      total_tramos,
+    };
+
+    const bufer = await this.generarPdf(
+      html,
+      {
+        landscape: true,
+        margin: { top: '8mm', right: '10mm', bottom: '8mm', left: '10mm' },
+      },
+      () => generarPdfExpedientePasajesNativo(datos_nativo_pasajes),
+    );
 
     const nombre_estudiante_limpio = nombre_estudiante.replace(/[^a-zA-Z0-9_-]/g, '_');
     const mes_limpio = mes_nombre.replace(/[^a-zA-Z0-9_-]/g, '_');
@@ -2143,10 +2543,41 @@ export class PdfServicio {
       horas_servicio,
     });
 
-    const bufer = await this.generarPdf(html, {
-      landscape: true,
-      margin: { top: '8mm', right: '10mm', bottom: '8mm', left: '10mm' },
-    });
+    const fecha_bo_asist = obtenerFechaHoraBolivia();
+    const datos_nativo_asistencia: DatosPdfAsistenciaMensual = {
+      nombre_estudiante,
+      ci_estudiante,
+      carrera_estudiante,
+      universidad_estudiante,
+      sede_estudiante,
+      supervisor_nombre,
+      horario_practica,
+      mes_nombre,
+      fecha_emision: `${String(fecha_bo_asist.dia).padStart(2, '0')}-${String(fecha_bo_asist.mes).padStart(2, '0')}-${fecha_bo_asist.anio}`,
+      items: items_render.map((it) => ({
+        numero: it.numero,
+        fecha: it.fecha,
+        tipo: it.tipo,
+        hora_ingreso: it.hora_ingreso,
+        hora_salida: it.hora_salida,
+        horas_hms: it.horas_hms,
+        estado: it.estado,
+      })),
+      horas_totales_hms,
+      horas_practicas,
+      horas_lideres,
+      horas_servicio,
+    };
+
+    const bufer = await this.generarPdf(
+      html,
+      {
+        format: 'A4',
+        landscape: false,
+        margin: { top: '12mm', right: '14mm', bottom: '12mm', left: '14mm' },
+      },
+      () => generarPdfAsistenciaMensualNativo(datos_nativo_asistencia),
+    );
 
     const nombre_estudiante_limpio = nombre_estudiante.replace(/[^a-zA-Z0-9_-]/g, '_');
     const mes_limpio = mes_nombre.replace(/[^a-zA-Z0-9_-]/g, '_');
@@ -2204,6 +2635,8 @@ export class PdfServicio {
     horas_servicio: string;
   }): string {
     const fecha_actual = new Date();
+    const fecha_bo = obtenerFechaHoraBolivia();
+    const fecha_la_paz = `${String(fecha_bo.dia).padStart(2, '0')}-${String(fecha_bo.mes).padStart(2, '0')}-${fecha_bo.anio}`;
     const horas_totales_hms =
       datos.horas_totales_hms || formatearHorasDecimalAHhmmss(datos.horas_totales);
     const meta_horas_hms =
@@ -2225,9 +2658,13 @@ export class PdfServicio {
                 !it.hora_salida ||
                 it.hora_salida === '—' ||
                 it.hora_salida.toLowerCase().includes('sin salida');
+              const salida_mostrar =
+                es_sin_salida && it.tipo !== 'Escuela de Líderes'
+                  ? 'Sin salida'
+                  : it.hora_salida || '—';
               return `
-        <tr style="background-color: ${it.es_retraso ? '#FEF3C7' : '#FFFFFF'};">
-          <td style="text-align: center; font-weight: bold; font-family: monospace;">${it.numero}</td>
+        <tr style="background-color: ${it.es_retraso ? '#FEFCE8' : '#FFFFFF'};">
+          <td style="text-align: center; font-weight: 700; font-family: monospace;">${it.numero}</td>
           <td style="text-align: center; font-family: monospace;">
             <strong>${it.fecha}</strong><br/>
             <small style="color: #64748B;">${it.dia_semana}</small>
@@ -2239,15 +2676,12 @@ export class PdfServicio {
             <strong>${it.hora_ingreso || '—'}</strong>
           </td>
           <td style="text-align: center; font-family: monospace; color: ${
-            es_sin_salida ? '#64748B' : '#0F172A'
+            es_sin_salida ? '#B45309' : '#0F172A'
           };">
-            <strong>${it.hora_salida || '—'}</strong>
+            <strong>${salida_mostrar}</strong>
           </td>
-          <td style="text-align: center; font-family: monospace; font-weight: 700; color: #063A6B;">
+          <td style="text-align: center; font-family: monospace; font-weight: 700; color: #035683;">
             ${it.horas_hms || formatearHorasDecimalAHhmmss(it.horas)}
-          </td>
-          <td style="text-align: center;">
-            <span class="badge ${it.es_retraso || es_sin_salida ? 'badge-alerta' : 'badge-exito'}">${it.estado}</span>
           </td>
         </tr>
       `;
@@ -2255,7 +2689,7 @@ export class PdfServicio {
             .join('')
         : `
         <tr>
-          <td colspan="7" style="text-align: center; padding: 14px; color: #64748B;">
+          <td colspan="6" style="text-align: center; padding: 14px; color: #64748B;">
             Sin marcaciones registradas en el periodo seleccionado.
           </td>
         </tr>
@@ -2266,15 +2700,20 @@ export class PdfServicio {
       <html lang="es">
         <head>
           <meta charset="UTF-8" />
-          <title>Kárdex Oficial de Asistencia - ${datos.nombre_estudiante}</title>
+          <title>Informe Mensual de Asistencia - ${datos.nombre_estudiante}</title>
           <style>
             @page {
-              size: A4 landscape;
-              margin: 8mm 10mm;
+              size: A4 portrait;
+              margin: 12mm 14mm;
+            }
+            * {
+              box-sizing: border-box;
+              -webkit-print-color-adjust: exact;
+              print-color-adjust: exact;
             }
             body {
               font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-              color: #1E293B;
+              color: #1A1A1A;
               margin: 0;
               padding: 0;
               font-size: 9.5px;
@@ -2282,98 +2721,75 @@ export class PdfServicio {
             .header-table {
               width: 100%;
               border-collapse: collapse;
-              border-bottom: 2px solid #063A6B;
-              padding-bottom: 6px;
-              margin-bottom: 10px;
+              border-bottom: 2.5px solid #035683;
+              padding-bottom: 8px;
+              margin-bottom: 12px;
             }
-            .header-title {
-              font-size: 15px;
-              font-weight: 800;
-              color: #063A6B;
-              letter-spacing: 0.5px;
-              text-transform: uppercase;
+            .marca-diaconia {
+              font-size: 18px;
+              font-weight: 900;
+              color: #035683;
+              letter-spacing: 0.4px;
             }
-            .header-subtitle {
-              font-size: 10px;
-              color: #5B6D77;
+            .marca-sub {
+              font-size: 8.5px;
+              color: #007BBE;
               font-weight: 600;
             }
-            .meta-box {
+            .titulo-informe {
+              text-align: center;
+              font-size: 11px;
+              font-weight: 800;
+              color: #035683;
+              text-transform: uppercase;
+              margin: 8px 0 12px;
+              line-height: 1.35;
+            }
+            .seccion-datos-titulo {
+              font-size: 12px;
+              font-weight: 700;
+              color: #035683;
+              border-bottom: 1.5px solid #CBD5E1;
+              padding-bottom: 4px;
+              margin-bottom: 8px;
+            }
+            .datos-personales {
               background: #F8FAFC;
               border: 1px solid #E2E8F0;
-              border-radius: 6px;
-              padding: 8px 14px;
-              margin-bottom: 10px;
-              display: table;
-              width: 100%;
-              box-sizing: border-box;
+              border-radius: 8px;
+              padding: 10px 14px;
+              margin-bottom: 12px;
             }
-            .meta-col {
-              display: table-cell;
-              width: 50%;
-              vertical-align: top;
-            }
-            .meta-item {
+            .dato-fila {
               margin-bottom: 4px;
-              font-size: 9px;
+              font-size: 9.5px;
             }
-            .meta-label {
-              color: #64748B;
-              font-weight: bold;
-              text-transform: uppercase;
-              font-size: 8px;
+            .dato-etiqueta {
               display: inline-block;
-              width: 110px;
-            }
-            .meta-val {
-              color: #063A6B;
+              width: 155px;
               font-weight: 700;
+              color: #334155;
             }
-            .kpi-row {
-              width: 100%;
-              display: table;
-              table-layout: fixed;
-              margin-bottom: 10px;
-            }
-            .kpi-col {
-              display: table-cell;
-              padding: 0 4px;
-            }
-            .kpi-card {
-              border: 1px solid #CBD5E1;
-              border-radius: 6px;
-              padding: 6px 8px;
-              background: #FFFFFF;
-              text-align: center;
-            }
-            .kpi-title {
-              font-size: 7.5px;
-              font-weight: bold;
-              text-transform: uppercase;
-              color: #64748B;
-              margin-bottom: 2px;
-            }
-            .kpi-value {
-              font-size: 13px;
-              font-weight: 900;
-              color: #063A6B;
+            .dato-valor {
+              color: #035683;
+              font-weight: 700;
             }
             .tabla-datos {
               width: 100%;
               border-collapse: collapse;
-              font-size: 8.5px;
+              font-size: 9px;
             }
             .tabla-datos th {
-              background-color: #063A6B;
+              background-color: #035683;
               color: #FFFFFF;
-              padding: 6px 5px;
+              padding: 7px 6px;
               text-transform: uppercase;
-              font-size: 8px;
+              font-size: 8.2px;
               letter-spacing: 0.3px;
-              border: 1px solid #063A6B;
+              border: 1px solid #035683;
             }
             .tabla-datos td {
-              padding: 5px;
+              padding: 6px;
               border: 1px solid #E2E8F0;
               vertical-align: middle;
             }
@@ -2384,13 +2800,13 @@ export class PdfServicio {
             .badge {
               display: inline-block;
               padding: 2px 6px;
-              border-radius: 4px;
+              border-radius: 999px;
               font-size: 7.5px;
               font-weight: 700;
             }
             .badge-practicas {
               background: #E0F2FE;
-              color: #0369A1;
+              color: #035683;
               border: 1px solid #BAE6FD;
             }
             .badge-lideres {
@@ -2403,61 +2819,52 @@ export class PdfServicio {
               color: #065F46;
               border: 1px solid #A7F3D0;
             }
-            .badge-alerta {
-              background: #FEE2E2;
-              color: #991B1B;
-              border: 1px solid #FECACA;
-            }
-            .badge-exito {
-              background: #D1FAE5;
-              color: #065F46;
-              border: 1px solid #A7F3D0;
-            }
             .desglose-actividades {
               margin-top: 10px;
               display: table;
               width: 100%;
-              box-sizing: border-box;
               background: #F8FAFC;
               border: 1px solid #E2E8F0;
-              border-radius: 6px;
-              padding: 6px 12px;
+              border-radius: 8px;
+              padding: 6px 10px;
               font-size: 8.5px;
             }
             .desglose-item {
               display: table-cell;
               text-align: center;
-              padding: 2px 8px;
+              padding: 2px 6px;
             }
             .firmas-row {
               width: 100%;
               display: table;
               table-layout: fixed;
-              margin-top: 18px;
+              margin-top: 46px;
+              page-break-inside: avoid;
             }
             .firma-col {
               display: table-cell;
               text-align: center;
-              padding: 0 15px;
+              padding: 0 24px;
             }
             .firma-linea {
-              border-top: 1px solid #475569;
-              padding-top: 4px;
-              font-weight: bold;
-              font-size: 8px;
-              color: #1E293B;
+              border-top: 1.2px solid #1A1A1A;
+              padding-top: 5px;
+              font-weight: 700;
+              font-size: 9px;
+              color: #1A1A1A;
             }
             .firma-cargo {
-              font-size: 7.5px;
-              color: #64748B;
+              font-size: 8.2px;
+              color: #475569;
+              margin-top: 2px;
             }
             .footer-nota {
               font-size: 7.5px;
               color: #94A3B8;
-              text-align: right;
-              margin-top: 10px;
+              text-align: center;
+              margin-top: 16px;
               border-top: 1px solid #E2E8F0;
-              padding-top: 4px;
+              padding-top: 6px;
             }
           </style>
         </head>
@@ -2465,74 +2872,40 @@ export class PdfServicio {
           <table class="header-table">
             <tr>
               <td>
-                <div class="header-title">Fundación Diaconía FRIF-IFD · Programa BUMAND</div>
-                <div class="header-subtitle">Kárdex Oficial Individual de Asistencia y Puntualidad Mensual</div>
+                <div class="marca-diaconia">Diaconía FRIF-IFD</div>
+                <div class="marca-sub">Institución Financiera de Desarrollo · Programa de Becas</div>
               </td>
-              <td style="text-align: right;">
-                <span style="background: #063A6B; color: #F8C766; font-size: 9px; font-weight: bold; padding: 4px 8px; border-radius: 4px; font-family: monospace;">
-                  MES: ${datos.mes_nombre.toUpperCase()}
-                </span>
+              <td style="text-align: right; font-size: 8.5px; color: #334155; font-weight: 700; line-height: 1.4;">
+                DIACONÍA<br/>
+                BUMAN-D<br/>
+                La Paz, ${fecha_la_paz}
               </td>
             </tr>
           </table>
 
-          <div class="meta-box">
-            <div class="meta-col">
-              <div class="meta-item"><span class="meta-label">Estudiante Becario:</span> <span class="meta-val">${datos.nombre_estudiante}</span></div>
-              <div class="meta-item"><span class="meta-label">Cédula de Identidad:</span> <span class="meta-val font-mono">${datos.ci_estudiante}</span></div>
-              <div class="meta-item"><span class="meta-label">Carrera / Univ.:</span> <span class="meta-val">${datos.carrera_estudiante} (${datos.universidad_estudiante})</span></div>
-            </div>
-            <div class="meta-col">
-              <div class="meta-item"><span class="meta-label">Sede de Prácticas:</span> <span class="meta-val">${datos.sede_estudiante}</span></div>
-              <div class="meta-item"><span class="meta-label">Mentor Asignado:</span> <span class="meta-val">${datos.supervisor_nombre}</span></div>
-              <div class="meta-item"><span class="meta-label">Periodo Auditado:</span> <span class="meta-val">${datos.mes_nombre}</span></div>
-              <div class="meta-item"><span class="meta-label">Horario Práctica:</span> <span class="meta-val">${horario_practica_texto}</span></div>
-            </div>
+          <div class="titulo-informe">
+            INFORME MENSUAL DEL BECARIO UNIVERSITARIO BUMAN-D DEL APOYO AL TRABAJO DE DIACONÍA IFD<br/>
+            <span style="font-size: 9px; font-weight: 600; color: #475569;">PERIODO: ${datos.mes_nombre.toUpperCase()}</span>
           </div>
 
-          <div class="kpi-row">
-            <div class="kpi-col">
-              <div class="kpi-card">
-                <div class="kpi-title">Jornadas Cumplidas</div>
-                <div class="kpi-value">${datos.total_dias}</div>
-              </div>
-            </div>
-            <div class="kpi-col">
-              <div class="kpi-card" style="border-color: #A7F3D0; background: #ECFDF5;">
-                <div class="kpi-title" style="color: #065F46;">Horas Acumuladas</div>
-                <div class="kpi-value" style="color: #065F46;">${horas_totales_hms} / ${meta_horas_hms}</div>
-              </div>
-            </div>
-            <div class="kpi-col">
-              <div class="kpi-card">
-                <div class="kpi-title">Cumplimiento Mensual</div>
-                <div class="kpi-value">${datos.pct_avance}%</div>
-              </div>
-            </div>
-            <div class="kpi-col">
-              <div class="kpi-card">
-                <div class="kpi-title">Puntualidad Global</div>
-                <div class="kpi-value" style="color: #065F46;">${datos.pct_puntualidad}%</div>
-              </div>
-            </div>
-            <div class="kpi-col">
-              <div class="kpi-card" style="border-color: #FDE68A; background: #FFFBEB;">
-                <div class="kpi-title" style="color: #92400E;">Retrasos Registrados</div>
-                <div class="kpi-value" style="color: #B45309;">${datos.total_retrasos} (${datos.minutos_totales_retraso} min)</div>
-              </div>
-            </div>
+          <div class="seccion-datos-titulo">Datos personales</div>
+          <div class="datos-personales">
+            <div class="dato-fila"><span class="dato-etiqueta">Nombre:</span> <span class="dato-valor">${datos.nombre_estudiante}</span> <span style="color:#64748B;">(C.I.: ${datos.ci_estudiante})</span></div>
+            <div class="dato-fila"><span class="dato-etiqueta">Lugar de apoyo:</span> <span class="dato-valor">${datos.sede_estudiante}</span></div>
+            <div class="dato-fila"><span class="dato-etiqueta">Área / Carrera:</span> <span class="dato-valor">${datos.carrera_estudiante}</span> <span style="color:#64748B;">(${datos.universidad_estudiante})</span></div>
+            <div class="dato-fila"><span class="dato-etiqueta">Nombre de Encargado(a):</span> <span class="dato-valor">${datos.supervisor_nombre}</span></div>
+            <div class="dato-fila"><span class="dato-etiqueta">Horario de Práctica:</span> <span class="dato-valor">${horario_practica_texto}</span></div>
           </div>
 
           <table class="tabla-datos">
             <thead>
               <tr>
-                <th style="width: 30px;">#</th>
-                <th style="width: 105px;">Fecha</th>
-                <th style="width: 130px;">Tipo / Actividad</th>
-                <th style="width: 85px;">Hora Inicio</th>
-                <th style="width: 85px;">Hora Fin</th>
-                <th style="width: 90px;">Horas Totales</th>
-                <th style="width: 120px;">Estado</th>
+                <th style="width: 36px;">NRO.</th>
+                <th style="width: 96px;">FECHA</th>
+                <th style="width: 112px;">TIPO / ACTIVIDAD</th>
+                <th style="width: 88px;">HORA INGRESO</th>
+                <th style="width: 88px;">HORA SALIDA</th>
+                <th style="width: 88px;">TOTAL HORAS</th>
               </tr>
             </thead>
             <tbody>
@@ -2540,20 +2913,11 @@ export class PdfServicio {
             </tbody>
             <tfoot>
               <tr class="tabla-totales">
-                <td colspan="5" style="text-align: right; padding: 6px 10px; font-size: 9px;">
-                  <strong>TOTAL HORAS CUMPLIDAS EN EL PERIODO:</strong>
+                <td colspan="5" style="text-align: right; padding: 7px 10px; font-size: 9.5px; color: #035683;">
+                  <strong>TOTAL HORAS ACUMULADAS</strong>
                 </td>
-                <td style="text-align: center; font-family: monospace; font-size: 11px; font-weight: 900; color: #063A6B; padding: 6px 5px;">
+                <td style="text-align: center; font-family: monospace; font-size: 11px; font-weight: 900; color: #035683; padding: 7px 5px;">
                   ${horas_totales_hms}
-                </td>
-                <td style="text-align: center; font-size: 8.5px; color: #065F46; font-weight: bold;">
-                  ${
-                    datos.horas_totales > datos.meta_horas
-                      ? `META SUPERADA (+${datos.exceso_meta_hms || formatearHorasDecimalAHhmmss(datos.horas_totales - datos.meta_horas)}) (${datos.pct_avance}%)`
-                      : datos.horas_totales === datos.meta_horas
-                      ? `META MENSUAL ALCANZADA (${datos.pct_avance}%)`
-                      : `EN PROGRESO (${datos.pct_avance}%)`
-                  }
                 </td>
               </tr>
             </tfoot>
@@ -2561,40 +2925,32 @@ export class PdfServicio {
 
           <div class="desglose-actividades">
             <div class="desglose-item">
-              <span style="color: #64748B;">Prácticas Preprofesionales:</span> <strong>${datos.horas_practicas.includes(':') ? datos.horas_practicas : formatearHorasDecimalAHhmmss(Number(datos.horas_practicas))}</strong>
+              <span style="color: #64748B;">Prácticas:</span> <strong>${datos.horas_practicas.includes(':') ? datos.horas_practicas : formatearHorasDecimalAHhmmss(Number(datos.horas_practicas))}</strong>
             </div>
             <div class="desglose-item">
-              <span style="color: #64748B;">Escuela de Líderes (Viernes):</span> <strong>${datos.horas_lideres.includes(':') ? datos.horas_lideres : formatearHorasDecimalAHhmmss(Number(datos.horas_lideres))}</strong>
+              <span style="color: #64748B;">Escuela de Líderes:</span> <strong>${datos.horas_lideres.includes(':') ? datos.horas_lideres : formatearHorasDecimalAHhmmss(Number(datos.horas_lideres))}</strong>
             </div>
             <div class="desglose-item">
-              <span style="color: #64748B;">Acciones de Servicio Solidario:</span> <strong>${datos.horas_servicio.includes(':') ? datos.horas_servicio : formatearHorasDecimalAHhmmss(Number(datos.horas_servicio))}</strong>
+              <span style="color: #64748B;">Acciones de Servicio:</span> <strong>${datos.horas_servicio.includes(':') ? datos.horas_servicio : formatearHorasDecimalAHhmmss(Number(datos.horas_servicio))}</strong>
             </div>
-          </div>
-
-          <div class="meta-box" style="margin-top: 12px;">
-            <div class="meta-col">
-              <div class="meta-item"><strong>Acreditado en sistema para:</strong> ${datos.nombre_estudiante} (Estudiante Becario · C.I. ${datos.ci_estudiante})</div>
-              <div class="meta-item"><strong>Revisado / Aprobado en sistema por:</strong> ${datos.supervisor_nombre} (Mentor Asignado BUMAND · ${datos.sede_estudiante})</div>
-            </div>
-            <div class="meta-col">
-              <div class="meta-item"><strong>Convalidación Institucional:</strong> Directiva Diaconía FRIF-IFD (Auditoría y Certificación de Asistencia)</div>
-              <div class="meta-item"><strong>Fecha y Hora de emisión:</strong> ${fecha_actual.toLocaleDateString('es-BO')} ${fecha_actual.toLocaleTimeString('es-BO', { hour: '2-digit', minute: '2-digit' })}</div>
+            <div class="desglose-item">
+              <span style="color: #64748B;">Meta Mensual:</span> <strong>${meta_horas_hms} (${datos.pct_avance}%)</strong>
             </div>
           </div>
 
           <div class="firmas-row">
             <div class="firma-col">
-              <div class="firma-linea">${datos.supervisor_nombre}</div>
-              <div class="firma-cargo">MENTOR ASIGNADO BUMAND</div>
+              <div class="firma-linea">${datos.nombre_estudiante}</div>
+              <div class="firma-cargo">Firma del Estudiante</div>
             </div>
             <div class="firma-col">
-              <div class="firma-linea">Directiva Diaconía FRIF-IFD</div>
-              <div class="firma-cargo">CONFORMIDAD INSTITUCIONAL</div>
+              <div class="firma-linea">${datos.supervisor_nombre}</div>
+              <div class="firma-cargo">Responsable Asignado</div>
             </div>
           </div>
 
           <div class="footer-nota">
-            Kárdex oficial emitido mediante Puppeteer por el Sistema BUMAND (v2.0) · Verificación de geocercas satelitales WGS84 y tolerancia horaria reglamentaria · Emisión: ${fecha_actual.toLocaleDateString('es-BO')} ${fecha_actual.toLocaleTimeString('es-BO', { hour: '2-digit', minute: '2-digit' })}.
+            Informe Mensual de Asistencia BUMAN-D · Horas calculadas al segundo desde Hora Ingreso y Hora Salida · Emisión: ${fecha_actual.toLocaleDateString('es-BO')} ${fecha_actual.toLocaleTimeString('es-BO', { hour: '2-digit', minute: '2-digit' })}.
           </div>
         </body>
       </html>

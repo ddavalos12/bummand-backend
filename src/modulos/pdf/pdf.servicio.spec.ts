@@ -1059,11 +1059,17 @@ describe('PdfServicio - Planillas Oficiales de Donación (Refrigerio y Transport
       expect(res.bufer.toString()).toBe('PDF_KARDEX_OK');
       const html = espia_pdf.mock.calls[0][0];
 
-      // Columnas claras: Tipo / Actividad, Hora Inicio, Hora Fin, Horas Totales, Estado
-      expect(html).toContain('Tipo / Actividad');
-      expect(html).toContain('Hora Inicio');
-      expect(html).toContain('Hora Fin');
-      expect(html).toContain('Horas Totales');
+      // Columnas claras alineadas con Informe Mensual institucional (Imagen 2)
+      expect(html).toContain('NRO.');
+      expect(html).toContain('FECHA');
+      expect(html).toContain('TIPO / ACTIVIDAD');
+      expect(html).toContain('HORA INGRESO');
+      expect(html).toContain('HORA SALIDA');
+      expect(html).toContain('TOTAL HORAS');
+      expect(html).toContain('TOTAL HORAS ACUMULADAS');
+      expect(html).toContain('Datos personales');
+      expect(html).toContain('Lugar de apoyo:');
+      expect(html).toContain('Nombre de Encargado(a):');
       expect(html).not.toContain('Hora Prog.');
       expect(html).not.toContain('Hora GPS');
 
@@ -1082,10 +1088,11 @@ describe('PdfServicio - Planillas Oficiales de Donación (Refrigerio y Transport
       const apariciones_dic03 = (tbody_match![1].match(/2026-12-03/g) || []).length;
       expect(apariciones_dic03).toBe(1);
 
-      // Horario real del becario y mentor real (nunca Angel Javier Ali Paz para Aydee)
+      // Horario real del becario, firmas institucionales y mentor real (nunca Angel Javier Ali Paz para Aydee)
       expect(html).toContain('Lun 10:00-14:00 · Mié 10:00-14:00');
       expect(html).toContain('Elsa Quinteros Aquino');
-      expect(html).toContain('MENTOR ASIGNADO BUMAND');
+      expect(html).toContain('Firma del Estudiante');
+      expect(html).toContain('Responsable Asignado');
       expect(html).not.toContain('Lic. Angel Javier Ali Paz');
     });
 
@@ -1113,6 +1120,147 @@ describe('PdfServicio - Planillas Oficiales de Donación (Refrigerio y Transport
       const html = espia_pdf.mock.calls[0][0];
       expect(html).toContain('Mentor / Supervisor Asignado');
       expect(html).not.toContain('Lic. Angel Javier Ali Paz');
+    });
+  });
+
+  describe('Generación nativa pdf-lib sin HTTP 503 (Formulario F-03, Asistencia y Pasajes)', () => {
+    it('genera PDF F-03 válido (%PDF-) sin lanzar 503 cuando Chromium no está disponible en cloud, incluyendo respuestas y bloque de Firma y Sello', async () => {
+      const navegador_caido = {
+        generarPdfDesdeHtml: jest
+          .fn()
+          .mockRejectedValue(new ServiceUnavailableException('Chromium no instalado en Vercel')),
+      };
+
+      const servicio_sin_chrome = new PdfServicio(
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        navegador_caido as unknown as NavegadorPdfServicio,
+      );
+
+      const resultado = await servicio_sin_chrome.generarPdfEvaluacionF03DesdeDatos({
+        becario_id: 2,
+        becario_nombre: 'Daniel Davalos Quiñonez',
+        becario_ci: '9107373 LP',
+        pastor_nombre: 'Pr. Juan Carlos Quispe',
+        pastor_correo: 'pastor@iglesia.bo',
+        pastor_celular: '71234567',
+        iglesia_nombre: 'Iglesia Cristiana Central',
+        iglesia_direccion: 'Av. Las Américas 450',
+        campos_formulario: {
+          frecuencia_asistencia: 'Es miembro en plena comunión',
+          demuestra_compromiso: 'Sí',
+          ocupa_cargo: 'Sí',
+          cargo_2025: 'Líder de Jóvenes',
+          cumplimiento_cargos: 'Muy bien',
+          conviccion_llamado: 'Firme compromiso ministerial',
+          opinion_general: 'Excelente liderazgo en la iglesia local',
+          declara_nombre: 'Pr. Juan Carlos Quispe',
+          declara_ci: '4567891 LP',
+          declara_conforme: true,
+        },
+      });
+
+      expect(resultado.nombre_archivo).toContain('Formulario_F03_Daniel_Davalos');
+      expect(resultado.bufer.subarray(0, 5).toString('ascii')).toBe('%PDF-');
+      expect(resultado.bufer.length).toBeGreaterThan(1500);
+
+      const datos_f03 = servicio_sin_chrome.construirDatosPdfFormularioF03({
+        becario_nombre: 'Daniel Davalos Quiñonez',
+        pastor_nombre: 'Pr. Juan Carlos Quispe',
+        iglesia_nombre: 'Iglesia Cristiana Central',
+        campos_formulario: {
+          frecuencia_asistencia: 'Es miembro en plena comunión',
+          opinion_general: 'Excelente liderazgo en la iglesia local',
+          declara_ci: '4567891 LP',
+        },
+      });
+      const html_f03 = servicio_sin_chrome.generarPdfEvaluacionF03Html(datos_f03);
+      expect(html_f03).toContain('FIRMA DEL PASTOR');
+      expect(html_f03).toContain('SELLO DE LA IGLESIA');
+      expect(html_f03).toContain('Es miembro en plena comunión');
+      expect(html_f03).toContain('Excelente liderazgo en la iglesia local');
+    });
+
+    it('genera PDFs nativos válidos sin 503 para Asistencia Mensual y Expediente de Pasajes cuando Chromium falla', async () => {
+      const navegador_caido = {
+        generarPdfDesdeHtml: jest
+          .fn()
+          .mockRejectedValue(new ServiceUnavailableException('Chromium no disponible')),
+      };
+
+      const becario_mock = {
+        id: 7,
+        usuario_id: 37,
+        ci: '8345120 LP',
+        carrera: 'Contaduría Pública',
+        universidad: 'UMSA',
+        lugar_practica: { nombre: 'O.C. Bloque A' },
+        usuario: { nombre: 'Aydee Ruth Ali Condori' },
+        supervisor: { nombre: 'Elsa Quinteros Aquino' },
+        horario_semanal: { lun: '08:00-12:00' },
+        horarios_apoyo: [],
+      };
+
+      const asistencias_mock = [
+        {
+          id: 1,
+          becario_id: 7,
+          fecha: '2026-12-03',
+          tipo: 'practicas',
+          hora_ingreso: '08:44:25',
+          hora_salida: '12:26:28',
+          minutos_retraso: 0,
+          dentro_de_radio: true,
+        },
+      ];
+
+      const recorridos_mock = [
+        {
+          id: 10,
+          fecha: '2026-12-03',
+          tramo: 'ida',
+          origen: 'Ceja',
+          destino: 'Oficina Central',
+          tarifa: 5.5,
+          tipo_actividad: 'practicas',
+          medio_transporte: 'Minibús',
+          solicitud: { id: 15, becario_id: 7, periodo: 'Diciembre 2026', estado: EstadoSolicitud.BORRADOR },
+        },
+      ];
+
+      const servicio_sin_chrome = new PdfServicio(
+        undefined,
+        undefined,
+        { createQueryBuilder: jest.fn().mockReturnValue(crearConstructorConsultaMock(asistencias_mock)) } as never,
+        { findOne: jest.fn().mockResolvedValue(becario_mock) } as never,
+        undefined,
+        { createQueryBuilder: jest.fn().mockReturnValue(crearConstructorConsultaMock(recorridos_mock)) } as never,
+        undefined,
+        undefined,
+        undefined,
+        navegador_caido as unknown as NavegadorPdfServicio,
+      );
+
+      const res_asist = await servicio_sin_chrome.generarAsistenciaMensualEstudiantePdf({
+        becario_id: 7,
+        mes: '2026-12',
+      });
+      expect(res_asist.bufer.subarray(0, 5).toString('ascii')).toBe('%PDF-');
+      expect(res_asist.bufer.length).toBeGreaterThan(1000);
+
+      const res_pasajes = await servicio_sin_chrome.generarExpedienteRecorridosEstudiantePdf({
+        becario_id: 7,
+        mes: '2026-12',
+      });
+      expect(res_pasajes.bufer.subarray(0, 5).toString('ascii')).toBe('%PDF-');
+      expect(res_pasajes.bufer.length).toBeGreaterThan(1000);
     });
   });
 });
