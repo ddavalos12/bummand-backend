@@ -613,8 +613,43 @@ export class PdfServicio {
     };
   }
 
+  private formatearEstadoF03Legible(estado?: string | null): string {
+    const crudo = String(estado ?? 'PENDIENTE').trim();
+    if (!crudo) return 'Pendiente';
+    const norm = crudo
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[\s-]+/g, '_');
+
+    const mapa: Record<string, string> = {
+      pendiente: 'Pendiente',
+      borrador: 'Borrador',
+      en_revision: 'En revisión',
+      revisado_supervisor: 'En revisión',
+      revisado: 'En revisión',
+      aprobado: 'Aprobado',
+      aprobada: 'Aprobada',
+      aprobado_administracion: 'Aprobado',
+      aprobada_administracion: 'Aprobada',
+      rechazado: 'Rechazado',
+      rechazada: 'Rechazada',
+      observado: 'Observado',
+      observada: 'Observada',
+      convalidado: 'Convalidado',
+      completado: 'Completado',
+      enviado: 'Enviado',
+      firmado: 'Firmado',
+    };
+
+    if (mapa[norm]) return mapa[norm];
+    const limpio = crudo.replace(/_+/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
+    return limpio ? limpio.charAt(0).toUpperCase() + limpio.slice(1) : 'Pendiente';
+  }
+
   generarPdfEvaluacionF03Html(datos: DatosPdfFormularioF03): string {
     const e = (v: unknown) => this.escaparHtmlSeguro(v);
+    const estado_legible = this.formatearEstadoF03Legible(datos.estado);
     const filas_preguntas = datos.preguntas
       .map(
         (item, idx) => `
@@ -651,17 +686,21 @@ export class PdfServicio {
             table.preguntas th, table.preguntas td { border: 1px solid #CBD5E1; padding: 6px 8px; vertical-align: top; }
             table.preguntas th { background: #007BBE; color: #FFFFFF; font-size: 9px; text-transform: uppercase; }
             .declaracion { background: #F8FAFC; border: 1px solid #CBD5E1; border-radius: 8px; padding: 10px 12px; margin-top: 6px; }
-            .bloque-firmas { display: table; width: 100%; table-layout: fixed; margin-top: 10px; border-spacing: 12px 0; page-break-inside: avoid; }
-            .caja-firma { display: table-cell; border: 1.2px solid #035683; border-radius: 10px; padding: 12px; height: 112px; vertical-align: bottom; text-align: center; background: #FFFFFF; }
-            .caja-sello { display: table-cell; border: 1.2px dashed #007BBE; border-radius: 10px; padding: 12px; height: 112px; vertical-align: space-between; text-align: center; background: #F8FAFC; }
-            .linea-firma { border-top: 1px solid #1A1A1A; margin: 48px 16px 6px; }
-            .nota-instruccion { margin-top: 8px; font-size: 8.5px; color: #475569; text-align: center; background: #EFF6FF; border: 1px solid #BFDBFE; border-radius: 6px; padding: 6px 10px; }
+            .bloque-segunda-hoja { page-break-before: always; break-before: page; page-break-inside: avoid; break-inside: avoid; padding-top: 12px; }
+            .bloque-segunda-hoja .seccion-titulo:first-child { margin-top: 0; }
+            .bloque-segunda-hoja .seccion-titulo { margin-top: 18px; }
+            .bloque-firmas { display: table; width: 100%; table-layout: fixed; margin-top: 12px; border-spacing: 12px 0; page-break-inside: avoid; break-inside: avoid; }
+            .caja-firma { display: table-cell; border: 1.2px solid #035683; border-radius: 10px; padding: 14px 12px; height: 126px; vertical-align: bottom; text-align: center; background: #FFFFFF; }
+            .caja-sello { display: table-cell; border: 1.2px dashed #007BBE; border-radius: 10px; padding: 14px 12px; height: 126px; vertical-align: space-between; text-align: center; background: #F8FAFC; }
+            .linea-firma { border-top: 1px solid #1A1A1A; margin: 56px 16px 6px; }
+            .nota-instruccion { margin-top: 14px; font-size: 8.5px; color: #475569; text-align: center; background: #EFF6FF; border: 1px solid #BFDBFE; border-radius: 6px; padding: 8px 12px; }
+            .sin-corte { white-space: nowrap; }
           </style>
         </head>
         <body>
           <div class="membrete">
             <div>
-              <h1>DIACONÍA FRIF-IFD · PROGRAMA BUMAN-D</h1>
+              <h1>DIACONÍA FRIF-IFD · PROGRAMA <span class="sin-corte">BUMAN&#8209;D</span></h1>
               <p>Sistema Integral de Becas Universitarias — Módulo 01 (Liderazgo en la Iglesia)</p>
             </div>
             <div style="text-align:right;font-size:9px;">
@@ -672,7 +711,7 @@ export class PdfServicio {
 
           <div class="titulo-doc">
             <h2>FORMULARIO F-03: EVALUACIÓN PASTORAL DEL BECARIO</h2>
-            <span>Estado: <strong>${e(datos.estado.toUpperCase())}</strong> · Calificación Módulo 1: <strong>${e(datos.puntaje_texto)}</strong></span>
+            <span>Estado: <strong>${e(estado_legible)}</strong> · Calificación Módulo 1: <strong>${e(datos.puntaje_texto)}</strong></span>
           </div>
 
           <div class="seccion-titulo">I. Datos del Pastor, Congregación y Becario</div>
@@ -719,33 +758,35 @@ export class PdfServicio {
               : ''
           }
 
-          <div class="seccion-titulo">III. Declaración Jurada</div>
-          <div class="declaracion">
-            <p style="margin:0 0 6px;">Como pastor de la congregación del/la becario, declaro que todos los datos proporcionados en el presente Formulario F-03 son verídicos.</p>
-            <p style="margin:0;">
-              <span class="lbl">Nombre del Pastor:</span> ${e(datos.declara_nombre)} &nbsp;|&nbsp;
-              <span class="lbl">C.I. del Pastor:</span> ${e(datos.declara_ci || 'Sin registrar')} &nbsp;|&nbsp;
-              <strong>${datos.declara_conforme ? '[X] Declaración aceptada' : '[ ] Pendiente'}</strong>
-            </p>
-          </div>
-
-          <div class="seccion-titulo">IV. Firma del Pastor y Sello Oficial de la Iglesia</div>
-          <div class="bloque-firmas">
-            <div class="caja-firma">
-              <div class="linea-firma"></div>
-              <div style="font-weight:700;color:#035683;font-size:9.5px;">FIRMA DEL PASTOR</div>
-              <div style="font-size:8.5px;color:#475569;">${e(datos.declara_nombre || datos.pastor_nombre)}</div>
-              <div style="font-size:8px;color:#64748B;">C.I.: ${e(datos.declara_ci || '_________________')}</div>
+          <div class="bloque-segunda-hoja">
+            <div class="seccion-titulo">III. Declaración Jurada</div>
+            <div class="declaracion">
+              <p style="margin:0 0 8px;">Como pastor de la congregación del/la becario, declaro que todos los datos proporcionados en el presente Formulario F-03 son verídicos.</p>
+              <p style="margin:0;">
+                <span class="lbl">Nombre del Pastor:</span> ${e(datos.declara_nombre)} &nbsp;|&nbsp;
+                <span class="lbl">C.I. del Pastor:</span> ${e(datos.declara_ci || 'Sin registrar')} &nbsp;|&nbsp;
+                <strong>${datos.declara_conforme ? '[X] Declaración aceptada' : '[ ] Pendiente'}</strong>
+              </p>
             </div>
-            <div class="caja-sello">
-              <div style="font-weight:700;color:#035683;font-size:9.5px;margin-bottom:26px;">SELLO DE LA IGLESIA</div>
-              <div style="font-size:8px;color:#94A3B8;margin-bottom:26px;">(Espacio reservado para sello oficial)</div>
-              <div style="font-size:8.5px;color:#1A1A1A;font-weight:600;">Fecha: ____ / ____ / ________</div>
-            </div>
-          </div>
 
-          <div class="nota-instruccion">
-            Una vez impreso, firmado por el pastor y sellado por la iglesia local, escanee o fotografíe este documento y súbalo en el apartado <strong>Módulo 01 · F-03</strong> del Sistema BUMAN-D (app móvil o página web).
+            <div class="seccion-titulo">IV. Firma del Pastor y Sello Oficial de la Iglesia</div>
+            <div class="bloque-firmas">
+              <div class="caja-firma">
+                <div class="linea-firma"></div>
+                <div style="font-weight:700;color:#035683;font-size:9.5px;">FIRMA DEL PASTOR</div>
+                <div style="font-size:8.5px;color:#475569;">${e(datos.declara_nombre || datos.pastor_nombre)}</div>
+                <div style="font-size:8px;color:#64748B;">C.I.: ${e(datos.declara_ci || '_________________')}</div>
+              </div>
+              <div class="caja-sello">
+                <div style="font-weight:700;color:#035683;font-size:9.5px;margin-bottom:32px;">SELLO DE LA IGLESIA</div>
+                <div style="font-size:8px;color:#94A3B8;margin-bottom:32px;">(Espacio reservado para sello oficial)</div>
+                <div style="font-size:8.5px;color:#1A1A1A;font-weight:600;">Fecha: ____ / ____ / ________</div>
+              </div>
+            </div>
+
+            <div class="nota-instruccion">
+              Una vez impreso, firmado por el pastor y sellado por la iglesia local, escanee o fotografíe este documento y súbalo en el apartado <strong>Módulo 01 · F-03</strong> del Sistema <span class="sin-corte">BUMAN&#8209;D</span> (app móvil o página web).
+            </div>
           </div>
         </body>
       </html>

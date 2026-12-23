@@ -415,6 +415,40 @@ function agregarPieNumeracion(
   }
 }
 
+function formatearEstadoF03LegibleNativo(estado?: string | null): string {
+  const crudo = String(estado ?? 'PENDIENTE').trim();
+  if (!crudo) return 'Pendiente';
+  const norm = crudo
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[\s-]+/g, '_');
+
+  const mapa: Record<string, string> = {
+    pendiente: 'Pendiente',
+    borrador: 'Borrador',
+    en_revision: 'En revision',
+    revisado_supervisor: 'En revision',
+    revisado: 'En revision',
+    aprobado: 'Aprobado',
+    aprobada: 'Aprobada',
+    aprobado_administracion: 'Aprobado',
+    aprobada_administracion: 'Aprobada',
+    rechazado: 'Rechazado',
+    rechazada: 'Rechazada',
+    observado: 'Observado',
+    observada: 'Observada',
+    convalidado: 'Convalidado',
+    completado: 'Completado',
+    enviado: 'Enviado',
+    firmado: 'Firmado',
+  };
+
+  if (mapa[norm]) return mapa[norm];
+  const limpio = crudo.replace(/_+/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
+  return limpio ? limpio.charAt(0).toUpperCase() + limpio.slice(1) : 'Pendiente';
+}
+
 export async function generarPdfFormularioF03Nativo(
   datos: DatosPdfFormularioF03,
 ): Promise<Buffer> {
@@ -425,6 +459,7 @@ export async function generarPdfFormularioF03Nativo(
   const alto_pagina = 841.89;
   const margen_x = 36;
   const ancho_contenido = ancho_pagina - margen_x * 2;
+  const estado_legible = formatearEstadoF03LegibleNativo(datos.estado);
 
   let pagina = doc.addPage([ancho_pagina, alto_pagina]);
   let y = dibujarMembretePagina(
@@ -432,7 +467,7 @@ export async function generarPdfFormularioF03Nativo(
     fuente_regular,
     fuente_negrita,
     'FORMULARIO F-03: EVALUACION PASTORAL DEL BECARIO',
-    `Programa de Becas - Escuela de Lideres BUMAN-D | Periodo: ${datos.periodo_nombre} | Estado: ${datos.estado.toUpperCase()}`,
+    `Programa de Becas - Escuela de Lideres BUMAN-D | Periodo: ${datos.periodo_nombre} | Estado: ${estado_legible}`,
     `Emision: ${datos.fecha_emision}`,
   );
 
@@ -643,6 +678,18 @@ export async function generarPdfFormularioF03Nativo(
     }
     y -= alto_obs + 8;
   }
+
+  // Forzar explícitamente el inicio de III. Declaración Jurada, IV. Firmas/Sello y nota final en una segunda hoja limpia
+  pagina = doc.addPage([ancho_pagina, alto_pagina]);
+  y = dibujarMembretePagina(
+    pagina,
+    fuente_regular,
+    fuente_negrita,
+    'FORMULARIO F-03: DECLARACION JURADA Y FIRMAS',
+    `Becario: ${datos.becario_nombre} | Iglesia: ${datos.iglesia_nombre} | Periodo: ${datos.periodo_nombre}`,
+    `Emision: ${datos.fecha_emision}`,
+  );
+  y -= 6;
 
   dibujarTituloSeccion('III. DECLARACION JURADA');
   const texto_jurado =

@@ -1443,10 +1443,14 @@ describe('PdfServicio - Planillas Oficiales de Donación (Refrigerio y Transport
       expect(resultado.bufer.subarray(0, 5).toString('ascii')).toBe('%PDF-');
       expect(resultado.bufer.length).toBeGreaterThan(1500);
 
+      const doc_f03_nativo = await PDFDocument.load(resultado.bufer);
+      expect(doc_f03_nativo.getPageCount()).toBeGreaterThanOrEqual(2);
+
       const datos_f03 = servicio_sin_chrome.construirDatosPdfFormularioF03({
         becario_nombre: 'Daniel Davalos Quiñonez',
         pastor_nombre: 'Pr. Juan Carlos Quispe',
         iglesia_nombre: 'Iglesia Cristiana Central',
+        estado: 'EN_REVISION',
         campos_formulario: {
           frecuencia_asistencia: 'Es miembro en plena comunión',
           opinion_general: 'Excelente liderazgo en la iglesia local',
@@ -1458,6 +1462,18 @@ describe('PdfServicio - Planillas Oficiales de Donación (Refrigerio y Transport
       expect(html_f03).toContain('SELLO DE LA IGLESIA');
       expect(html_f03).toContain('Es miembro en plena comunión');
       expect(html_f03).toContain('Excelente liderazgo en la iglesia local');
+      expect(html_f03).toContain('page-break-before: always');
+      expect(html_f03).toContain('break-before: page');
+      expect(html_f03).toContain('break-inside: avoid');
+      expect(html_f03).toContain('En revisión');
+      expect(html_f03).not.toContain('EN_REVISION');
+      expect(html_f03).toContain('BUMAN&#8209;D');
+      const idx_contenedor = html_f03.indexOf('<div class="bloque-segunda-hoja">');
+      const idx_sec3 = html_f03.indexOf('III. Declaración Jurada');
+      const idx_sec4 = html_f03.indexOf('IV. Firma del Pastor y Sello Oficial de la Iglesia');
+      expect(idx_contenedor).toBeGreaterThan(-1);
+      expect(idx_sec3).toBeGreaterThan(idx_contenedor);
+      expect(idx_sec4).toBeGreaterThan(idx_sec3);
     });
 
     it('genera PDFs nativos válidos sin 503 para Asistencia Mensual y Expediente de Pasajes cuando Chromium falla', async () => {
