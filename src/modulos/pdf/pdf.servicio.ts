@@ -2441,11 +2441,13 @@ export class PdfServicio {
               background: #EFF6FF;
               color: #1D4ED8;
               border: 1px solid #BFDBFE;
+              white-space: nowrap;
             }
             .badge-vuelta {
               background: #FDF2F8;
               color: #BE185D;
               border: 1px solid #FBCFE8;
+              white-space: nowrap;
             }
             .badge-transporte {
               background: #F1F5F9;
@@ -2502,7 +2504,7 @@ export class PdfServicio {
           <table class="header-table">
             <tr>
               <td>
-                <div class="header-title">FORMULARIO PARA CONTABILIDAD Y RSD — PROGRAMA BUMAND</div>
+                <div class="header-title">FORMULARIO PARA CONTABILIDAD — PROGRAMA BUMAND</div>
                 <div class="header-subtitle">Diaconía FRIF-IFD · Expediente Mensual de Recorridos y Liquidación de Pasajes (80%)</div>
               </td>
               <td style="text-align: right; vertical-align: middle; white-space: nowrap;">

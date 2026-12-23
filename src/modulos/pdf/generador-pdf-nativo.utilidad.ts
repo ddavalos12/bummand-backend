@@ -1144,7 +1144,7 @@ export async function generarPdfExpedientePasajesNativo(
     pagina,
     fuente_regular,
     fuente_negrita,
-    'FORMULARIO PARA CONTABILIDAD Y RSD - PROGRAMA BUMAND',
+    'FORMULARIO PARA CONTABILIDAD - PROGRAMA BUMAND',
     `Diaconia FRIF-IFD - Expediente Mensual de Recorridos y Liquidacion de Pasajes (80%) | Periodo: ${datos.mes_nombre}`,
     `Emision: ${datos.fecha_emision}`,
   );

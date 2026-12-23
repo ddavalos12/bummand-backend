@@ -1139,7 +1139,9 @@ describe('PdfServicio - Planillas Oficiales de Donación (Refrigerio y Transport
       expect(html).not.toContain('Registrado en sistema por:');
 
       // Cabecera institucional corregida (Imágenes 3–5)
-      expect(html).toContain('FORMULARIO PARA CONTABILIDAD Y RSD — PROGRAMA BUMAND');
+      expect(html).toContain('FORMULARIO PARA CONTABILIDAD — PROGRAMA BUMAND');
+      expect(html).not.toContain('Y RSD');
+      expect(html).not.toContain('y RSD');
       expect(html).toContain('Diaconía FRIF-IFD · Expediente Mensual de Recorridos y Liquidación de Pasajes (80%)');
       expect(html).not.toContain('Fundación Diaconía');
 
