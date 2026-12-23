@@ -814,7 +814,9 @@ export class EvaluacionesServicio {
       campos_extra.declara_ci = dto.declara_ci || dto.declaracion_ci;
     }
     if (dto.declara_conforme !== undefined || dto.declara_aceptada !== undefined) {
-      campos_extra.declara_conforme = dto.declara_conforme ?? dto.declara_aceptada;
+      const valor_declara = Boolean(dto.declara_aceptada ?? dto.declara_conforme);
+      campos_extra.declara_conforme = valor_declara;
+      campos_extra.declara_aceptada = valor_declara;
     }
     if (dto.fecha_recepcion) campos_extra.fecha_recepcion = dto.fecha_recepcion;
 
@@ -831,18 +833,20 @@ export class EvaluacionesServicio {
       dto.observaciones ||
       'Evaluación F-03 observada por Administración. Por favor verifica el documento firmado y vuelve a subirlo.';
 
-    const campos_formulario_unificados = {
-      ...campos_extra,
-      ...(dto.respuestas || {}),
-      ...(dto.campos_formulario || {}),
-      convalidado: es_convalidado,
-      ...(solicita_observar
-        ? {
-            estado: EstadoEvaluacion.OBSERVADO,
-            observaciones_administracion: motivo_observacion_f03,
-          }
-        : {}),
-    };
+    const campos_formulario_unificados = this.normalizarCamposFormularioF03(
+      {
+        ...(dto.respuestas || {}),
+        ...(dto.campos_formulario || {}),
+        convalidado: es_convalidado,
+        ...(solicita_observar
+          ? {
+              estado: EstadoEvaluacion.OBSERVADO,
+              observaciones_administracion: motivo_observacion_f03,
+            }
+          : {}),
+      },
+      campos_extra,
+    ) || { convalidado: es_convalidado };
     const tiene_campos = Object.keys(campos_formulario_unificados).length > 0;
 
     const iglesia_nombre_final = truncar(dto.iglesia_nombre, 150) || 'Iglesia Evangélica Local';
@@ -870,7 +874,10 @@ export class EvaluacionesServicio {
       if (dto.iglesia_direccion !== undefined) detalle.iglesia_direccion = iglesia_direccion_final;
       if (tiene_campos || dto.campos_formulario !== undefined) {
         detalle.campos_formulario = tiene_campos
-          ? { ...(detalle.campos_formulario || {}), ...campos_formulario_unificados }
+          ? this.normalizarCamposFormularioF03({
+              ...(detalle.campos_formulario || {}),
+              ...campos_formulario_unificados,
+            })
           : dto.campos_formulario || null;
       }
     }
@@ -982,6 +989,41 @@ export class EvaluacionesServicio {
       true,
       usuario,
     );
+  }
+
+  private normalizarCamposFormularioF03(
+    campos?: Record<string, unknown> | null,
+    extras?: Record<string, unknown>,
+  ): Record<string, unknown> | null {
+    if (!campos && (!extras || Object.keys(extras).length === 0)) {
+      return null;
+    }
+    const base: Record<string, unknown> = {
+      ...(extras || {}),
+      ...(campos || {}),
+    };
+    if (base.declara_aceptada !== undefined || base.declara_conforme !== undefined) {
+      const valor_declara = Boolean(base.declara_aceptada ?? base.declara_conforme);
+      base.declara_aceptada = valor_declara;
+      base.declara_conforme = valor_declara;
+    }
+    const sincronizarAlias = (clave_a: string, clave_b: string) => {
+      const valor_a = base[clave_a];
+      const valor_b = base[clave_b];
+      const tiene_a = valor_a !== undefined && valor_a !== null && valor_a !== '';
+      const tiene_b = valor_b !== undefined && valor_b !== null && valor_b !== '';
+      if (tiene_a && !tiene_b) {
+        base[clave_b] = valor_a;
+      } else if (tiene_b && !tiene_a) {
+        base[clave_a] = valor_b;
+      }
+    };
+    sincronizarAlias('cargo_actual', 'cargo_2025');
+    sincronizarAlias('frecuencia_asistencia', 'frecuencia');
+    sincronizarAlias('demuestra_compromiso', 'compromiso');
+    sincronizarAlias('cumplimiento_cargos', 'cumplimiento');
+    sincronizarAlias('declara_ci', 'declaracion_ci');
+    return base;
   }
 
   private extraerMetadataDocumentoFirmadoF03(
@@ -1365,6 +1407,7 @@ export class EvaluacionesServicio {
       observaciones: evaluacion.observaciones || null,
       archivo_pdf: documento_firmado?.url || evaluacion.archivo_pdf || null,
       documento_firmado,
+      campos_formulario: this.normalizarCamposFormularioF03(pastor.campos_formulario),
     });
   }
 
@@ -1382,7 +1425,9 @@ export class EvaluacionesServicio {
     convalidado?: boolean;
     observaciones?: string | null;
     iglesia_nombre: string | null;
+    iglesia_direccion: string | null;
     pastor_nombre: string | null;
+    pastor_correo: string | null;
     pastor_celular: string | null;
     campos_formulario: Record<string, unknown> | null;
     archivo_pdf: string | null;
@@ -1464,7 +1509,9 @@ export class EvaluacionesServicio {
       convalidado: boolean;
       observaciones: string | null;
       iglesia_nombre: string | null;
+      iglesia_direccion: string | null;
       pastor_nombre: string | null;
+      pastor_correo: string | null;
       pastor_celular: string | null;
       campos_formulario: Record<string, unknown> | null;
       archivo_pdf: string | null;
@@ -1484,7 +1531,9 @@ export class EvaluacionesServicio {
 
       const nombre_becario = b.usuario?.nombre || b.nombre || `Becario #${b.id}`;
       const iglesia_nombre = b.iglesia?.nombre || null;
+      const iglesia_direccion = b.iglesia?.direccion || null;
       const pastor_nombre = b.iglesia?.pastor_nombre || null;
+      const pastor_correo = b.iglesia?.pastor_correo || null;
       const pastor_celular = b.iglesia?.pastor_telefono || null;
 
       if (!ev) {
@@ -1499,7 +1548,9 @@ export class EvaluacionesServicio {
           convalidado: false,
           observaciones: null,
           iglesia_nombre,
+          iglesia_direccion,
           pastor_nombre,
+          pastor_correo,
           pastor_celular,
           campos_formulario: null,
           archivo_pdf: null,
@@ -1509,7 +1560,7 @@ export class EvaluacionesServicio {
         continue;
       }
 
-      const campos_ev = (ev_pastor?.campos_formulario || {}) as Record<string, unknown>;
+      const campos_ev = this.normalizarCamposFormularioF03(ev_pastor?.campos_formulario) || {};
       const documento_firmado = this.extraerMetadataDocumentoFirmadoF03(ev, ev_pastor);
       const es_placeholder_autogenerado =
         ev.observaciones === 'Evaluación F-03 ministerial favorable por el pastor local.' &&
@@ -1537,9 +1588,11 @@ export class EvaluacionesServicio {
         convalidado,
         observaciones: ev.observaciones || null,
         iglesia_nombre: ev_pastor?.iglesia_nombre || iglesia_nombre,
+        iglesia_direccion: ev_pastor?.iglesia_direccion || iglesia_direccion,
         pastor_nombre: ev_pastor?.pastor_nombre || pastor_nombre,
+        pastor_correo: ev_pastor?.pastor_correo || pastor_correo,
         pastor_celular: ev_pastor?.pastor_celular || pastor_celular,
-        campos_formulario: ev_pastor?.campos_formulario || null,
+        campos_formulario: this.normalizarCamposFormularioF03(ev_pastor?.campos_formulario),
         archivo_pdf: documento_firmado?.url || ev.archivo_pdf || null,
         documento_firmado,
         fecha_evaluacion: ev.fecha_evaluacion ? new Date(ev.fecha_evaluacion).toISOString() : null,
@@ -1557,6 +1610,7 @@ export class EvaluacionesServicio {
     if (!detalle) {
       throw new NotFoundException(`Formulario F-03 para la evaluación con ID ${evaluacion_id} no encontrado`);
     }
+    detalle.campos_formulario = this.normalizarCamposFormularioF03(detalle.campos_formulario);
     return detalle;
   }
 

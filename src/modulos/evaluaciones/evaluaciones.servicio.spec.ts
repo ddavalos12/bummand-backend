@@ -20,6 +20,7 @@ import { ConfiguracionInstitucional } from '../becarios/entidades/configuracion-
 import { Becario } from '../becarios/entidades/becario.entidad';
 import { Rol, Usuario } from '../usuarios/entidades/usuario.entidad';
 import { GuardarTareaCatalogoLideresDto } from './dtos/escuela-lideres.dto';
+import { GuardarFormularioF03Dto } from './dtos/guardar-formulario-f03.dto';
 import {
   AccionConvalidacion,
   ConvalidarAdministracionDto,
@@ -1930,6 +1931,173 @@ describe('EvaluacionesServicio', () => {
       expect(resubida.exito).toBe(true);
       expect(resubida.archivo_pdf).toBe('https://pub-r2.dev/f03/f03-con-sello.pdf');
       expect(evaluacion_f03.estado).toBe(EstadoEvaluacion.BORRADOR);
+    });
+
+    it('valida el payload exacto F-03 de móvil con ValidationPipe estricto, guarda en evaluaciones + evaluaciones_pastor y lo devuelve normalizado para la web', async () => {
+      const pipe = new ValidationPipe({
+        whitelist: true,
+        forbidNonWhitelisted: true,
+        transform: true,
+      });
+
+      const payload_movil = {
+        becario_id: 2,
+        becario_nombre: 'Daniel Davalos Quiñonez',
+        becario_ci: '9107373',
+        pastor_nombre: 'Pr. Juan Carlos Quispe',
+        pastor_correo: 'pastor.quispe@iglesia.bo',
+        pastor_celular: '71234567',
+        iglesia_nombre: 'Iglesia Cristiana Central',
+        iglesia_direccion: 'Av. Las Américas N° 450, El Alto',
+        lider_nombre: 'Hno. Pedro Choque',
+        lider_cargo: 'Diácono Principal',
+        declara_nombre: 'Pr. Juan Carlos Quispe',
+        declara_ci: '4567891 LP',
+        declara_conforme: true,
+        estado: 'en_revision',
+        convalidado: false,
+        campos_formulario: {
+          periodo: 'Periodo Activo',
+          frecuencia: 'Es miembro en plena comunión',
+          compromiso: 'Sí',
+          cargo_iglesia: 'Sí',
+          cumplimiento: 'Muy bien',
+          opinion_general: 'Altamente recomendado para continuar en el programa.',
+          declaracion_ci: '4567891 LP',
+          fecha_recepcion: '2026-12-23T01:00:00.000Z',
+          lider_nombre: 'Hno. Pedro Choque',
+          lider_cargo: 'Diácono Principal',
+          frecuencia_asistencia: 'Es miembro en plena comunión',
+          demuestra_compromiso: 'Sí',
+          ocupa_cargo: 'Sí',
+          cargo_2025: 'Líder de Jóvenes',
+          cumplimiento_cargos: 'Muy bien',
+          conviccion_llamado: 'Firme vocación pastoral.',
+          ejemplo_congregacion: 'Puntualidad e integridad.',
+          compromiso_capacitaciones: 'Asistencia 100% en talleres.',
+          testimonio_cristiano: 'Intachable en su comunidad.',
+          relacion_miembros: 'Empático y colaborativo.',
+          desarrollo_nuevos_lideres: 'Discipula a 3 jóvenes.',
+          fortalezas: 'Organización y empatía.',
+          debilidades: 'Sobrecarga sus horarios.',
+          declara_nombre: 'Pr. Juan Carlos Quispe',
+          declara_ci: '4567891 LP',
+          declara_conforme: true,
+        },
+        observaciones: 'Altamente recomendado para continuar en el programa.',
+      };
+
+      const dto_validado = (await pipe.transform(payload_movil, {
+        type: 'body',
+        metatype: GuardarFormularioF03Dto,
+      })) as GuardarFormularioF03Dto;
+
+      expect(dto_validado.pastor_nombre).toBe('Pr. Juan Carlos Quispe');
+      expect(dto_validado.campos_formulario?.conviccion_llamado).toBe('Firme vocación pastoral.');
+
+      const becario_daniel = {
+        id: 2,
+        usuario_id: 33,
+        nombre: 'Daniel Davalos Quiñonez',
+        ci: '9107373',
+        usuario: { id: 33, nombre: 'Daniel Davalos Quiñonez' },
+        iglesia: null,
+        supervisor: null,
+      };
+      const becario_usuario: Usuario = {
+        id: 33,
+        nombre: 'Daniel Davalos Quiñonez',
+        rol: Rol.BECARIO,
+      } as any;
+      const admin_usuario: Usuario = {
+        id: 1,
+        nombre: 'Admin Central',
+        rol: Rol.ADMINISTRADOR,
+      } as any;
+
+      let evaluacion_guardada_bd: any = null;
+      let pastor_guardado_bd: any = null;
+
+      becario_repo.find.mockResolvedValue([becario_daniel]);
+      becario_repo.findOne.mockResolvedValue(becario_daniel);
+      periodo_repo.find.mockResolvedValue([
+        { id: 2, nombre: 'Semestre II - 2026', estado: EstadoPeriodo.ABIERTO },
+      ]);
+      modulo_repo.find.mockResolvedValue([{ id: 1, orden: 1 }]);
+      evaluador_repo.findOne.mockResolvedValue({ id: 3, tipo: 'pastor' });
+
+      evaluacion_repo.findOne.mockImplementation(async () => evaluacion_guardada_bd);
+      evaluacion_repo.find.mockImplementation(async () =>
+        evaluacion_guardada_bd ? [evaluacion_guardada_bd] : [],
+      );
+      evaluacion_repo.create.mockImplementation((d: any) => ({ ...d, id: 88 }));
+      evaluacion_repo.save.mockImplementation(async (e: any) => {
+        evaluacion_guardada_bd = { ...e, id: e.id || 88 };
+        return evaluacion_guardada_bd;
+      });
+
+      evaluacion_pastor_repo.findOne.mockImplementation(async () => pastor_guardado_bd);
+      evaluacion_pastor_repo.find = jest.fn().mockImplementation(async () =>
+        pastor_guardado_bd ? [pastor_guardado_bd] : [],
+      );
+      evaluacion_pastor_repo.create.mockImplementation((d: any) => ({ ...d, id: 99 }));
+      evaluacion_pastor_repo.save.mockImplementation(async (p: any) => {
+        pastor_guardado_bd = { ...p, id: p.id || 99 };
+        return pastor_guardado_bd;
+      });
+
+      const guardado = await servicio.registrarFormularioF03(
+        2,
+        dto_validado,
+        true,
+        becario_usuario,
+      );
+
+      expect(evaluacion_guardada_bd).not.toBeNull();
+      expect(evaluacion_guardada_bd.modulo_id).toBe(1);
+      expect(evaluacion_guardada_bd.periodo_id).toBe(2);
+      expect(evaluacion_guardada_bd.estado).toBe(EstadoEvaluacion.EN_REVISION_ADMINISTRACION);
+      expect(guardado.campos_formulario?.declara_conforme).toBe(true);
+      expect(guardado.campos_formulario?.declara_aceptada).toBe(true);
+      expect(guardado.campos_formulario?.cargo_2025).toBe('Líder de Jóvenes');
+      expect(guardado.campos_formulario?.cargo_actual).toBe('Líder de Jóvenes');
+
+      const detalle_web = await servicio.obtenerFormularioF03PorBecario(2);
+      expect(detalle_web.pastor_nombre).toBe('Pr. Juan Carlos Quispe');
+      expect(detalle_web.pastor_correo).toBe('pastor.quispe@iglesia.bo');
+      expect(detalle_web.iglesia_direccion).toBe('Av. Las Américas N° 450, El Alto');
+      expect(detalle_web.campos_formulario).toMatchObject({
+        frecuencia_asistencia: 'Es miembro en plena comunión',
+        demuestra_compromiso: 'Sí',
+        ocupa_cargo: 'Sí',
+        cargo_2025: 'Líder de Jóvenes',
+        cargo_actual: 'Líder de Jóvenes',
+        cumplimiento_cargos: 'Muy bien',
+        conviccion_llamado: 'Firme vocación pastoral.',
+        ejemplo_congregacion: 'Puntualidad e integridad.',
+        compromiso_capacitaciones: 'Asistencia 100% en talleres.',
+        testimonio_cristiano: 'Intachable en su comunidad.',
+        relacion_miembros: 'Empático y colaborativo.',
+        desarrollo_nuevos_lideres: 'Discipula a 3 jóvenes.',
+        fortalezas: 'Organización y empatía.',
+        debilidades: 'Sobrecarga sus horarios.',
+        opinion_general: 'Altamente recomendado para continuar en el programa.',
+        lider_nombre: 'Hno. Pedro Choque',
+        lider_cargo: 'Diácono Principal',
+        declara_nombre: 'Pr. Juan Carlos Quispe',
+        declara_ci: '4567891 LP',
+        declara_conforme: true,
+        declara_aceptada: true,
+      });
+
+      const nomina_web = await servicio.obtenerNominaF03(admin_usuario);
+      expect(nomina_web).toHaveLength(1);
+      expect(nomina_web[0].estado).toBe('en_revision');
+      expect(nomina_web[0].pastor_correo).toBe('pastor.quispe@iglesia.bo');
+      expect(nomina_web[0].iglesia_direccion).toBe('Av. Las Américas N° 450, El Alto');
+      expect(nomina_web[0].campos_formulario?.declara_aceptada).toBe(true);
+      expect(nomina_web[0].campos_formulario?.declara_conforme).toBe(true);
+      expect(nomina_web[0].campos_formulario?.conviccion_llamado).toBe('Firme vocación pastoral.');
     });
   });
 });
