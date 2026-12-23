@@ -1035,7 +1035,7 @@ export async function generarPdfAsistenciaMensualNativo(
     },
   );
 
-  const y_firma = Math.max(66, y - 66);
+  const y_firma = Math.max(66, y - 68);
   const ancho_linea = 190;
   const x_izq = margen_x + 30;
   const x_der = ancho_pagina - margen_x - 30 - ancho_linea;
@@ -1046,23 +1046,14 @@ export async function generarPdfAsistenciaMensualNativo(
     thickness: 0.9,
     color: COLOR_TEXTO,
   });
-  const nom_est = sanitizarWinAnsi(datos.nombre_estudiante);
-  const w_est = fuente_negrita.widthOfTextAtSize(nom_est, 8);
-  pagina.drawText(nom_est, {
-    x: x_izq + Math.max(0, (ancho_linea - w_est) / 2),
-    y: y_firma - 12,
-    size: 8,
-    font: fuente_negrita,
-    color: COLOR_TEXTO,
-  });
   const lbl_est = 'Firma del Estudiante';
-  const w_le = fuente_regular.widthOfTextAtSize(lbl_est, 7.6);
+  const w_le = fuente_negrita.widthOfTextAtSize(lbl_est, 8.2);
   pagina.drawText(lbl_est, {
     x: x_izq + (ancho_linea - w_le) / 2,
-    y: y_firma - 23,
-    size: 7.6,
-    font: fuente_regular,
-    color: COLOR_GRIS,
+    y: y_firma - 13,
+    size: 8.2,
+    font: fuente_negrita,
+    color: COLOR_TEXTO,
   });
 
   pagina.drawLine({
@@ -1071,23 +1062,14 @@ export async function generarPdfAsistenciaMensualNativo(
     thickness: 0.9,
     color: COLOR_TEXTO,
   });
-  const nom_sup = sanitizarWinAnsi(datos.supervisor_nombre || 'Mentor Asignado');
-  const w_sup = fuente_negrita.widthOfTextAtSize(nom_sup, 8);
-  pagina.drawText(nom_sup, {
-    x: x_der + Math.max(0, (ancho_linea - w_sup) / 2),
-    y: y_firma - 12,
-    size: 8,
-    font: fuente_negrita,
-    color: COLOR_TEXTO,
-  });
-  const lbl_sup = 'Firma y Sello del Mentor';
-  const w_ls = fuente_regular.widthOfTextAtSize(lbl_sup, 7.6);
+  const lbl_sup = 'Firma y sello del Mentor';
+  const w_ls = fuente_negrita.widthOfTextAtSize(lbl_sup, 8.2);
   pagina.drawText(lbl_sup, {
     x: x_der + (ancho_linea - w_ls) / 2,
-    y: y_firma - 23,
-    size: 7.6,
-    font: fuente_regular,
-    color: COLOR_GRIS,
+    y: y_firma - 13,
+    size: 8.2,
+    font: fuente_negrita,
+    color: COLOR_TEXTO,
   });
 
   agregarPieNumeracion(
@@ -1105,9 +1087,9 @@ export async function generarPdfExpedientePasajesNativo(
   const doc = await PDFDocument.create();
   const fuente_regular = await doc.embedFont(StandardFonts.Helvetica);
   const fuente_negrita = await doc.embedFont(StandardFonts.HelveticaBold);
-  const ancho_pagina = 841.89;
-  const alto_pagina = 595.28;
-  const margen_x = 36;
+  const ancho_pagina = 595.28;
+  const alto_pagina = 841.89;
+  const margen_x = 28;
   const ancho_contenido = ancho_pagina - margen_x * 2;
 
   let pagina = doc.addPage([ancho_pagina, alto_pagina]);
@@ -1117,24 +1099,24 @@ export async function generarPdfExpedientePasajesNativo(
     fuente_negrita,
     'FORMULARIO PARA CONTABILIDAD Y RSD - PROGRAMA BUMAND',
     `Diaconia FRIF-IFD - Expediente Mensual de Recorridos y Liquidacion de Pasajes (80%) | Periodo: ${datos.mes_nombre}`,
-    `Fecha de emision: ${datos.fecha_emision}`,
+    `Emision: ${datos.fecha_emision}`,
   );
 
   pagina.drawRectangle({
     x: margen_x,
-    y: y - 48,
+    y: y - 42,
     width: ancho_contenido,
-    height: 48,
+    height: 42,
     color: COLOR_FONDO_SUAVE,
     borderColor: COLOR_BORDE,
     borderWidth: 0.7,
   });
   pagina.drawText(
-    sanitizarWinAnsi(`ESTUDIANTE: ${datos.nombre_estudiante.toUpperCase()}   |   C.I.: ${datos.ci_estudiante}`),
+    sanitizarWinAnsi(`ESTUDIANTE: ${datos.nombre_estudiante.toUpperCase()}   |   C.I.: ${datos.ci_estudiante}`).slice(0, 92),
     {
-      x: margen_x + 10,
-      y: y - 16,
-      size: 9,
+      x: margen_x + 8,
+      y: y - 13,
+      size: 8.2,
       font: fuente_negrita,
       color: COLOR_AZUL_OSCURO,
     },
@@ -1142,58 +1124,58 @@ export async function generarPdfExpedientePasajesNativo(
   pagina.drawText(
     sanitizarWinAnsi(
       `Carrera: ${datos.carrera_estudiante} (${datos.universidad_estudiante})   |   Sede: ${datos.sede_estudiante}`,
-    ),
+    ).slice(0, 98),
     {
-      x: margen_x + 10,
-      y: y - 30,
-      size: 8,
+      x: margen_x + 8,
+      y: y - 25,
+      size: 7.5,
       font: fuente_regular,
       color: COLOR_TEXTO,
     },
   );
   pagina.drawText(
-    sanitizarWinAnsi(`Mentor / Encargado(a) Asignado(a): ${datos.supervisor_nombre}`),
+    sanitizarWinAnsi(`Mentor Asignado: ${datos.supervisor_nombre}   |   Tramos: ${datos.total_tramos}`).slice(0, 98),
     {
-      x: margen_x + 10,
-      y: y - 42,
-      size: 8,
+      x: margen_x + 8,
+      y: y - 36,
+      size: 7.5,
       font: fuente_regular,
       color: COLOR_TEXTO,
     },
   );
-  y -= 58;
+  y -= 50;
 
   const columnas = [
-    { titulo: '#', ancho: 28 },
-    { titulo: 'FECHA', ancho: 74 },
-    { titulo: 'TRAMO', ancho: 54 },
-    { titulo: 'TRANSPORTE', ancho: 78 },
-    { titulo: 'RECORRIDO DECLARADO', ancho: 320 },
-    { titulo: 'ACTIVIDAD', ancho: 86 },
-    { titulo: 'TARIFA (100%)', ancho: 65 },
-    { titulo: 'SUBSIDIO (80%)', ancho: 65 },
+    { titulo: '#', ancho: 20 },
+    { titulo: 'FECHA', ancho: 54 },
+    { titulo: 'TRAMO', ancho: 38 },
+    { titulo: 'TRANSP.', ancho: 54 },
+    { titulo: 'RECORRIDO DECLARADO', ancho: 213 },
+    { titulo: 'ACTIVIDAD', ancho: 64 },
+    { titulo: 'TARIFA', ancho: 48 },
+    { titulo: '80%', ancho: 48 },
   ];
 
   const dibujarCabecera = (): void => {
     pagina.drawRectangle({
       x: margen_x,
-      y: y - 19,
+      y: y - 17,
       width: ancho_contenido,
-      height: 19,
+      height: 17,
       color: COLOR_AZUL_OSCURO,
     });
     let x_col = margen_x;
     for (const col of columnas) {
       pagina.drawText(col.titulo, {
-        x: x_col + 4,
-        y: y - 12.5,
-        size: 7.4,
+        x: x_col + 3,
+        y: y - 11.5,
+        size: 6.8,
         font: fuente_negrita,
         color: COLOR_BLANCO,
       });
       x_col += col.ancho;
     }
-    y -= 19;
+    y -= 17;
   };
 
   dibujarCabecera();
@@ -1202,25 +1184,25 @@ export async function generarPdfExpedientePasajesNativo(
   if (filas.length === 0) {
     pagina.drawRectangle({
       x: margen_x,
-      y: y - 22,
+      y: y - 20,
       width: ancho_contenido,
-      height: 22,
+      height: 20,
       color: COLOR_BLANCO,
       borderColor: COLOR_BORDE,
       borderWidth: 0.5,
     });
     pagina.drawText('Sin recorridos reembolsables registrados en el periodo seleccionado.', {
-      x: margen_x + 12,
-      y: y - 14,
-      size: 8.5,
+      x: margen_x + 10,
+      y: y - 13,
+      size: 8,
       font: fuente_regular,
       color: COLOR_GRIS,
     });
-    y -= 24;
+    y -= 22;
   } else {
     for (let i = 0; i < filas.length; i++) {
       const it = filas[i];
-      if (y - 20 < 95) {
+      if (y - 16 < 120) {
         pagina = doc.addPage([ancho_pagina, alto_pagina]);
         y = dibujarMembretePagina(
           pagina,
@@ -1233,7 +1215,7 @@ export async function generarPdfExpedientePasajesNativo(
         dibujarCabecera();
       }
 
-      const alto_fila = 18;
+      const alto_fila = 15.5;
       pagina.drawRectangle({
         x: margen_x,
         y: y - alto_fila,
@@ -1244,14 +1226,14 @@ export async function generarPdfExpedientePasajesNativo(
         borderWidth: 0.4,
       });
 
-      const subsidio_fila = Math.round(Math.round(it.tarifa * 100) * 80 / 100) / 100;
+      const subsidio_fila = Math.round((Math.round(it.tarifa * 100) * 80) / 100) / 100;
       const tramo_mayus =
         String(it.tramo || '').trim().toUpperCase() === 'VUELTA' ? 'VUELTA' : 'IDA';
       const origen_mayus = String(it.origen || '').trim().toUpperCase();
       const destino_mayus = String(it.destino || '').trim().toUpperCase();
       const calles_mayus = String(it.calles_declaradas || '').trim().toUpperCase();
       const ruta_texto = calles_mayus
-        ? `${origen_mayus} -> ${calles_mayus} -> ${destino_mayus}`
+        ? `${origen_mayus} -> ${destino_mayus} (${calles_mayus})`
         : `${origen_mayus} -> ${destino_mayus}`;
       const celdas = [
         String(it.numero),
@@ -1267,12 +1249,12 @@ export async function generarPdfExpedientePasajesNativo(
       let x_col = margen_x;
       for (let c = 0; c < columnas.length; c++) {
         const col = columnas[c];
-        const max_chars = c === 4 ? 54 : 18;
+        const max_chars = c === 4 ? 42 : c === 5 ? 13 : 12;
         const txt = sanitizarWinAnsi(celdas[c]).slice(0, max_chars);
         pagina.drawText(txt, {
-          x: x_col + 4,
-          y: y - 12,
-          size: 7.5,
+          x: x_col + 3,
+          y: y - 10.5,
+          size: 6.8,
           font: c >= 6 ? fuente_negrita : fuente_regular,
           color: c === 7 ? COLOR_AZUL_OSCURO : COLOR_TEXTO,
         });
@@ -1282,36 +1264,68 @@ export async function generarPdfExpedientePasajesNativo(
     }
   }
 
-  if (y - 125 < 35) {
+  if (y - 118 < 32) {
     pagina = doc.addPage([ancho_pagina, alto_pagina]);
-    y = alto_pagina - 60;
+    y = alto_pagina - 50;
   }
 
-  y -= 8;
+  y -= 6;
   pagina.drawRectangle({
     x: margen_x,
-    y: y - 34,
+    y: y - 24,
     width: ancho_contenido,
-    height: 34,
+    height: 24,
     color: COLOR_AZUL_OSCURO,
   });
   pagina.drawText(
     sanitizarWinAnsi(
-      `TOTAL GASTO DECLARADO: Bs ${datos.total_bruto.toFixed(2)} (${datos.total_tramos} TRAMOS)   |   MONTO REEMBOLSO OFICIAL BUMAND (80%): Bs ${datos.total_devolucion.toFixed(2)}`,
+      `TOTAL DECLARADO: Bs ${datos.total_bruto.toFixed(2)} (${datos.total_tramos} TRAMOS)  |  REEMBOLSO OFICIAL BUMAND (80%): Bs ${datos.total_devolucion.toFixed(2)}`,
     ),
     {
-      x: margen_x + 12,
-      y: y - 20,
-      size: 9.2,
+      x: margen_x + 8,
+      y: y - 15,
+      size: 8,
       font: fuente_negrita,
       color: COLOR_BLANCO,
     },
   );
+  y -= 30;
 
-  const y_firma = Math.max(58, y - 88);
-  const ancho_linea = 220;
-  const x_izq = margen_x + 60;
-  const x_der = ancho_pagina - margen_x - 60 - ancho_linea;
+  const texto_declaracion =
+    'Declaracion Jurada: El suscrito estudiante becario declara bajo fe de juramento que la informacion de tramos, medios de locomocion, tarifas y calles consignada en el presente expediente corresponde fehacientemente a los desplazamientos efectuados para el cumplimiento de sus actividades institucionales.';
+  const lineas_decl = envolverTextoPorAncho(
+    texto_declaracion,
+    fuente_regular,
+    6.8,
+    ancho_contenido - 12,
+  );
+  const alto_decl = lineas_decl.length * 8.5 + 8;
+  pagina.drawRectangle({
+    x: margen_x,
+    y: y - alto_decl,
+    width: ancho_contenido,
+    height: alto_decl,
+    color: rgb(255 / 255, 251 / 255, 235 / 255),
+    borderColor: rgb(253 / 255, 230 / 255, 138 / 255),
+    borderWidth: 0.6,
+  });
+  let y_decl = y - 10;
+  for (const l of lineas_decl) {
+    pagina.drawText(l, {
+      x: margen_x + 6,
+      y: y_decl,
+      size: 6.8,
+      font: fuente_regular,
+      color: rgb(146 / 255, 64 / 255, 14 / 255),
+    });
+    y_decl -= 8.5;
+  }
+  y -= alto_decl;
+
+  const y_firma = Math.max(46, y - 58);
+  const ancho_linea = 190;
+  const x_izq = margen_x + 30;
+  const x_der = ancho_pagina - margen_x - 30 - ancho_linea;
 
   pagina.drawLine({
     start: { x: x_izq, y: y_firma },
@@ -1319,23 +1333,14 @@ export async function generarPdfExpedientePasajesNativo(
     thickness: 0.9,
     color: COLOR_TEXTO,
   });
-  const nom_est_pasaje = sanitizarWinAnsi(datos.nombre_estudiante);
-  const w_est_pasaje = fuente_negrita.widthOfTextAtSize(nom_est_pasaje, 8.2);
-  pagina.drawText(nom_est_pasaje, {
-    x: x_izq + Math.max(0, (ancho_linea - w_est_pasaje) / 2),
-    y: y_firma - 12,
+  const lbl_est_pasaje = 'Firma del Estudiante';
+  const w_le_pasaje = fuente_negrita.widthOfTextAtSize(lbl_est_pasaje, 8.2);
+  pagina.drawText(lbl_est_pasaje, {
+    x: x_izq + (ancho_linea - w_le_pasaje) / 2,
+    y: y_firma - 13,
     size: 8.2,
     font: fuente_negrita,
     color: COLOR_TEXTO,
-  });
-  const lbl_est_pasaje = 'Firma del Estudiante';
-  const w_le_pasaje = fuente_regular.widthOfTextAtSize(lbl_est_pasaje, 7.6);
-  pagina.drawText(lbl_est_pasaje, {
-    x: x_izq + (ancho_linea - w_le_pasaje) / 2,
-    y: y_firma - 23,
-    size: 7.6,
-    font: fuente_regular,
-    color: COLOR_GRIS,
   });
 
   pagina.drawLine({
@@ -1344,23 +1349,14 @@ export async function generarPdfExpedientePasajesNativo(
     thickness: 0.9,
     color: COLOR_TEXTO,
   });
-  const nom_mentor_pasaje = sanitizarWinAnsi(datos.supervisor_nombre || 'Mentor Asignado');
-  const w_mentor_pasaje = fuente_negrita.widthOfTextAtSize(nom_mentor_pasaje, 8.2);
-  pagina.drawText(nom_mentor_pasaje, {
-    x: x_der + Math.max(0, (ancho_linea - w_mentor_pasaje) / 2),
-    y: y_firma - 12,
+  const lbl_mentor_pasaje = 'Firma y sello del Mentor';
+  const w_lm_pasaje = fuente_negrita.widthOfTextAtSize(lbl_mentor_pasaje, 8.2);
+  pagina.drawText(lbl_mentor_pasaje, {
+    x: x_der + (ancho_linea - w_lm_pasaje) / 2,
+    y: y_firma - 13,
     size: 8.2,
     font: fuente_negrita,
     color: COLOR_TEXTO,
-  });
-  const lbl_mentor_pasaje = 'Firma y Sello del Mentor';
-  const w_lm_pasaje = fuente_regular.widthOfTextAtSize(lbl_mentor_pasaje, 7.6);
-  pagina.drawText(lbl_mentor_pasaje, {
-    x: x_der + (ancho_linea - w_lm_pasaje) / 2,
-    y: y_firma - 23,
-    size: 7.6,
-    font: fuente_regular,
-    color: COLOR_GRIS,
   });
 
   agregarPieNumeracion(

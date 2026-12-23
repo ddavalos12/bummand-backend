@@ -1,4 +1,5 @@
 import { ServiceUnavailableException, ValidationPipe } from '@nestjs/common';
+import { PDFDocument } from 'pdf-lib';
 import {
   PdfServicio,
   separarNombresYApellidos,
@@ -705,7 +706,7 @@ describe('PdfServicio - Planillas Oficiales de Donación (Refrigerio y Transport
   });
 
   describe('Asistencia de Escuela de Líderes (enlazado con Multas y Permisos)', () => {
-    it('incluye a TODOS los becarios, fija entrada 14:30 y enlaza permisos y multas de Escuela de Líderes', async () => {
+    it('muestra únicamente la tabla DETALLE CRONOLÓGICO sin lista duplicada, fija entrada 14:30 y enlaza permisos y multas de Escuela de Líderes', async () => {
       const becarios_mock = [
         { id: 1, ci: '13696496 LP', usuario: { nombre: 'Adai Belen Huayta Cardozo' } },
         { id: 2, ci: '9160054 LP', usuario: { nombre: 'Edgar Elias Alarcon Huanca' } },
@@ -741,7 +742,7 @@ describe('PdfServicio - Planillas Oficiales de Donación (Refrigerio y Transport
           referencia_id: null,
           fecha_incidencia: new Date('2026-10-09T00:00:00Z'),
           motivo: 'Examen parcial universitario',
-          estado: 'aprobada',
+          estado: 'aprobado_administracion',
           becario: becarios_mock[2],
         },
       ];
@@ -783,10 +784,15 @@ describe('PdfServicio - Planillas Oficiales de Donación (Refrigerio y Transport
       expect(res.nombre_archivo).toContain('Asistencia_Escuela_Lideres_Multas_Permisos');
       const html = espia_pdf.mock.calls[0][0];
       expect(html).toContain('14:30');
-      expect(html).toContain('Alarcon Huanca, Edgar Elias');
-      expect(html).toContain('Davalos Quiñoñez, Daniel');
-      expect(html).toContain('Huayta Cardozo, Adai Belen');
+      expect(html).toContain('DETALLE CRONOLÓGICO DE ASISTENCIAS, PERMISOS Y MULTAS EN ESCUELA DE LÍDERES');
+      expect(html).not.toContain('1. NÓMINA COMPLETA DE TODOS LOS BECARIOS');
+      expect(html).not.toContain('1. Nómina Completa de Todos los Becarios');
+      expect(html).toContain('Edgar Elias Alarcon Huanca');
+      expect(html).toContain('Daniel Davalos Quiñoñez');
+      expect(html).toContain('Adai Belen Huayta Cardozo');
       expect(html).toContain('Examen parcial universitario');
+      expect(html).toContain('>APROBADO<');
+      expect(html).not.toContain('APROBADO_ADMINISTRACION');
       expect(html).toContain('Bs 20,00');
     });
   });
@@ -1091,6 +1097,7 @@ describe('PdfServicio - Planillas Oficiales de Donación (Refrigerio y Transport
       jest.setSystemTime(new Date('2026-12-23T02:25:00.000Z')); // 22/12/2026 22:25 en America/La_Paz
       let res: Awaited<ReturnType<PdfServicio['generarExpedienteRecorridosEstudiantePdf']>>;
       let html = '';
+      let opciones_pdf: unknown;
       try {
         const servicio_pdf = new PdfServicio(
           undefined,
@@ -1110,11 +1117,19 @@ describe('PdfServicio - Planillas Oficiales de Donación (Refrigerio y Transport
           mes: '2026-12',
         });
         html = espia_pdf.mock.calls[0][0];
+        opciones_pdf = espia_pdf.mock.calls[0][1];
       } finally {
         jest.useRealTimers();
       }
 
       expect(res.bufer.toString()).toBe('PDF_EXPEDIENTE_OK');
+      expect(opciones_pdf).toEqual(
+        expect.objectContaining({
+          landscape: false,
+        }),
+      );
+      expect(html).toContain('size: A4 portrait;');
+      expect(html).not.toContain('Registrado en sistema por:');
 
       // Cabecera institucional corregida (Imágenes 3–5)
       expect(html).toContain('FORMULARIO PARA CONTABILIDAD Y RSD — PROGRAMA BUMAND');
@@ -1152,13 +1167,19 @@ describe('PdfServicio - Planillas Oficiales de Donación (Refrigerio y Transport
       expect(html).not.toContain('Puppeteer');
       expect(html).not.toContain('02:25');
 
-      // Firmas corregidas: Estudiante (izquierda) + Mentor (derecha)
+      // Firmas corregidas: Estudiante (izquierda) + Mentor (derecha) sin nombre impreso del mentor
       expect(html).toContain('Franz Raul Salazar Vasquez');
       expect(html).toContain('Firma del Estudiante');
-      expect(html).toContain('Firma y Sello del Mentor');
+      expect(html).toContain('Firma y sello del Mentor');
       expect(html.indexOf('Firma del Estudiante')).toBeLessThan(
-        html.indexOf('Firma y Sello del Mentor'),
+        html.indexOf('Firma y sello del Mentor'),
       );
+      const bloque_firmas_pasajes = html.match(/<div class="firmas-row">([\s\S]*?)<\/div>\s*<div class="footer-nota">/);
+      expect(bloque_firmas_pasajes).not.toBeNull();
+      expect(bloque_firmas_pasajes![1]).toContain('Firma del Estudiante');
+      expect(bloque_firmas_pasajes![1]).toContain('Firma y sello del Mentor');
+      expect(bloque_firmas_pasajes![1]).not.toContain('Franz Raul Salazar Vasquez');
+      expect(bloque_firmas_pasajes![1]).not.toContain('Daniel Davalos Quiñonez');
       expect(html).not.toContain('Lic. Angel Javier Ali Paz');
     });
 
@@ -1323,14 +1344,20 @@ describe('PdfServicio - Planillas Oficiales de Donación (Refrigerio y Transport
       expect(html).toContain('Emisión: 22/12/2026 22:25');
       expect(html).not.toContain('02:25');
 
-      // Horario real del becario, firmas institucionales y mentor real
+      // Horario real del becario, firmas institucionales sin nombre impreso del mentor y mentor real en cabecera
       expect(html).toContain('Lun 10:00-14:00 · Mié 10:00-14:00');
       expect(html).toContain('Elsa Quinteros Aquino');
       expect(html).toContain('Firma del Estudiante');
-      expect(html).toContain('Firma y Sello del Mentor');
+      expect(html).toContain('Firma y sello del Mentor');
       expect(html.indexOf('Firma del Estudiante')).toBeLessThan(
-        html.indexOf('Firma y Sello del Mentor'),
+        html.indexOf('Firma y sello del Mentor'),
       );
+      const bloque_firmas_horas = html.match(/<div class="firmas-row">([\s\S]*?)<\/div>\s*<div class="footer-nota">/);
+      expect(bloque_firmas_horas).not.toBeNull();
+      expect(bloque_firmas_horas![1]).toContain('Firma del Estudiante');
+      expect(bloque_firmas_horas![1]).toContain('Firma y sello del Mentor');
+      expect(bloque_firmas_horas![1]).not.toContain('Elsa Quinteros Aquino');
+      expect(bloque_firmas_horas![1]).not.toContain('Aydee Ruth Ali Condori');
       expect(html).not.toContain('Lic. Angel Javier Ali Paz');
     });
 
@@ -1789,6 +1816,165 @@ describe('PdfServicio - Planillas Oficiales de Donación (Refrigerio y Transport
         if (prev_exec === undefined) delete process.env.PUPPETEER_EXECUTABLE_PATH;
         else process.env.PUPPETEER_EXECUTABLE_PATH = prev_exec;
       }
+    });
+  });
+
+  describe('Ajustes de Gerencia BUMAND en PDFs (Refrigerios, Escuela de Líderes, Pasajes vertical y Firmas)', () => {
+    it('Formulario de Refrigerios (consolidado e individual) omite "Y RSD", usa subtítulo BUMAND y formatea estados sin "_ADMINISTRACION"', () => {
+      const html_consolidado = servicio.generarReporteRefrigeriosConsolidadoHtml({
+        fecha_inicio: '2026-10-01',
+        fecha_fin: '2026-10-31',
+        refrigerios: [
+          {
+            id: 1,
+            fecha: new Date('2026-10-09T12:00:00Z'),
+            becario_encargado_1_nombre: 'Nilda Amalia Churata Paye',
+            becario_encargado_2_nombre: 'Joel Mamani Quispe',
+            descripcion: 'Empanadas con jugo natural',
+            cantidad_raciones: 23,
+            costo_total_bs: 115,
+            monto_devolucion_bs: 115,
+            becario_receptor_devolucion_nombre: 'Nilda Amalia Churata Paye',
+            estado_reposicion: 'aprobado_administracion',
+          } as never,
+          {
+            id: 2,
+            fecha: new Date('2026-10-16T12:00:00Z'),
+            becario_encargado_1_nombre: 'Ana Lucia Condori Quispe',
+            becario_encargado_2_nombre: 'Daniel Davalos Quiñonez',
+            descripcion: 'Sándwich de pollo',
+            cantidad_raciones: 23,
+            costo_total_bs: 110,
+            monto_devolucion_bs: 110,
+            becario_receptor_devolucion_nombre: 'Ana Lucia Condori Quispe',
+            estado_reposicion: 'en_revision',
+          } as never,
+          {
+            id: 3,
+            fecha: new Date('2026-10-23T12:00:00Z'),
+            becario_encargado_1_nombre: 'Edgar Elias Alarcon Huanca',
+            becario_encargado_2_nombre: 'Adai Belen Huayta Cardozo',
+            descripcion: 'Tucumanas',
+            cantidad_raciones: 23,
+            costo_total_bs: 105,
+            monto_devolucion_bs: 105,
+            becario_receptor_devolucion_nombre: 'Edgar Elias Alarcon Huanca',
+            estado_reposicion: 'pendiente',
+          } as never,
+          {
+            id: 4,
+            fecha: new Date('2026-10-30T12:00:00Z'),
+            becario_encargado_1_nombre: 'Becario A',
+            becario_encargado_2_nombre: 'Becario B',
+            descripcion: 'Api con pastel',
+            cantidad_raciones: 20,
+            costo_total_bs: 100,
+            monto_devolucion_bs: 100,
+            becario_receptor_devolucion_nombre: 'Becario A',
+            estado_reposicion: 'rechazado',
+          } as never,
+          {
+            id: 5,
+            fecha: new Date('2026-11-06T12:00:00Z'),
+            becario_encargado_1_nombre: 'Becario C',
+            becario_encargado_2_nombre: 'Becario D',
+            descripcion: 'Cuñapé con café',
+            cantidad_raciones: 20,
+            costo_total_bs: 95,
+            monto_devolucion_bs: 95,
+            becario_receptor_devolucion_nombre: 'Becario C',
+            estado_reposicion: 'observado',
+          } as never,
+        ],
+      });
+
+      expect(html_consolidado).toContain('FORMULARIO PARA CONTABILIDAD — REFRIGERIOS BUMAND');
+      expect(html_consolidado).toContain('BUMAND · Consolidado de Refrigerios y Devoluciones al 100%');
+      expect(html_consolidado).toContain('CONTABILIDAD: DESDE: 2026-10-01 · HASTA: 2026-10-31');
+      expect(html_consolidado).toContain('TOTALES PARA CONTABILIDAD:');
+      expect(html_consolidado).not.toContain('Y RSD');
+      expect(html_consolidado).not.toContain('y RSD');
+      expect(html_consolidado).not.toContain('Diaconía FRIF-IFD');
+      expect(html_consolidado).toContain('>APROBADO<');
+      expect(html_consolidado).toContain('>EN REVISIÓN<');
+      expect(html_consolidado).toContain('>PENDIENTE<');
+      expect(html_consolidado).toContain('>RECHAZADO<');
+      expect(html_consolidado).toContain('>OBSERVADO<');
+      expect(html_consolidado).not.toContain('APROBADO_ADMINISTRACION');
+      expect(html_consolidado).not.toContain('_ADMINISTRACION');
+
+      const html_individual = servicio.generarReporteRefrigerioHtml({
+        id: 7,
+        fecha: new Date('2026-10-09T12:00:00Z'),
+        descripcion: 'Empanadas',
+        cantidad_raciones: 23,
+        costo_total_bs: 115,
+        monto_devolucion_bs: 115,
+        estado_reposicion: 'APROBADO_ADMINISTRACION',
+      } as never);
+
+      expect(html_individual).toContain('FORMULARIO PARA CONTABILIDAD — REFRIGERIOS BUMAND');
+      expect(html_individual).not.toContain('Y RSD');
+      expect(html_individual).toContain('<strong>ESTADO:</strong> APROBADO');
+      expect(html_individual).not.toContain('APROBADO_ADMINISTRACION');
+    });
+
+    it('Expediente de Pasajes nativo pdf-lib genera página vertical A4 (portrait) en 1 hoja para 16 tramos', async () => {
+      const navegador_caido = {
+        generarPdfDesdeHtml: jest
+          .fn()
+          .mockRejectedValue(new ServiceUnavailableException('Chromium no disponible')),
+      };
+      const becario_mock = {
+        id: 2,
+        usuario_id: 22,
+        ci: '9107373 LP',
+        carrera: 'Ingeniería de Sistemas',
+        universidad: 'UMSA',
+        lugar_practica: { nombre: 'Oficina Central' },
+        usuario: { nombre: 'Daniel Davalos Quiñonez' },
+        supervisor: { nombre: 'Franz Raul Salazar Vasquez' },
+      };
+      const recorridos_16 = Array.from({ length: 16 }, (_, idx) => ({
+        id: idx + 1,
+        fecha: `2026-12-${String(Math.floor(idx / 2) + 1).padStart(2, '0')}`,
+        tramo: idx % 2 === 0 ? 'ida' : 'vuelta',
+        origen: idx % 2 === 0 ? 'Ceja' : 'Oficina Central',
+        destino: idx % 2 === 0 ? 'Oficina Central' : 'Ceja',
+        calles_declaradas: 'Autopista LP-EA',
+        medio_transporte: 'Minibús',
+        tipo_actividad: 'practicas',
+        tarifa: 5.5,
+        solicitud: {
+          id: 15,
+          becario_id: 2,
+          periodo: 'Diciembre 2026',
+          estado: EstadoSolicitud.BORRADOR,
+        },
+      }));
+
+      const servicio_nativo = new PdfServicio(
+        undefined,
+        undefined,
+        undefined,
+        { findOne: jest.fn().mockResolvedValue(becario_mock) } as never,
+        undefined,
+        { createQueryBuilder: jest.fn().mockReturnValue(crearConstructorConsultaMock(recorridos_16)) } as never,
+        undefined,
+        undefined,
+        undefined,
+        navegador_caido as unknown as NavegadorPdfServicio,
+      );
+
+      const res = await servicio_nativo.generarExpedienteRecorridosEstudiantePdf({
+        becario_id: 2,
+        mes: '2026-12',
+      });
+
+      const doc = await PDFDocument.load(res.bufer);
+      expect(doc.getPageCount()).toBe(1);
+      const { width, height } = doc.getPage(0).getSize();
+      expect(height).toBeGreaterThan(width);
     });
   });
 });
