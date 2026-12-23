@@ -3,8 +3,11 @@ import { BadRequestException, ForbiddenException, NotFoundException } from '@nes
 import { getRepositoryToken } from '@nestjs/typeorm';
 import {
   AsistenciaServicio,
+  MARGEN_GPS_MAXIMO_M,
   NOMBRES_MESES_GESTION,
   PERIODOS_GESTION_2026,
+  RADIO_MINIMO_OPERATIVO_M,
+  calcularRadioEfectivoGeocerca,
 } from './asistencia.servicio';
 import { RegistroAsistencia, TipoAsistencia, EstadoAprobacionAsistencia } from './entidades/registro-asistencia.entidad';
 import { Becario } from '../becarios/entidades/becario.entidad';
@@ -960,6 +963,171 @@ describe('AsistenciaServicio', () => {
       expect(qb.take).toHaveBeenCalledWith(50);
       expect(Array.isArray(lista)).toBe(true);
       expect(lista).toHaveLength(1);
+    });
+  });
+
+  describe('Fórmula unificada de geocerca (RADIO_MINIMO_OPERATIVO_M=80, MARGEN_GPS_MAXIMO_M=50)', () => {
+    it('expone constantes y calcula radio_efectivo = max(radio, 80) + min(precision, 50)', () => {
+      expect(RADIO_MINIMO_OPERATIVO_M).toBe(80);
+      expect(MARGEN_GPS_MAXIMO_M).toBe(50);
+
+      expect(calcularRadioEfectivoGeocerca(60, 45)).toEqual({
+        radio_base_m: 80,
+        margen_gps_m: 45,
+        radio_efectivo_m: 125,
+      });
+
+      expect(calcularRadioEfectivoGeocerca(50, 90)).toEqual({
+        radio_base_m: 80,
+        margen_gps_m: 50,
+        radio_efectivo_m: 130,
+      });
+
+      expect(calcularRadioEfectivoGeocerca(150, 30)).toEqual({
+        radio_base_m: 150,
+        margen_gps_m: 30,
+        radio_efectivo_m: 180,
+      });
+    });
+
+    it('acepta ingreso a ~125 m con precisión GPS de 45 m en agencia de 60 m y rechaza a ~460 m', async () => {
+      const agencia_villa_bolivar: Partial<LugarPractica> = {
+        id: 10,
+        nombre: 'AGENCIA VILLA BOLIVAR',
+        latitud: -16.500000,
+        longitud: -68.150000,
+        radio_tolerancia_m: 60,
+      };
+      const becario_mock: Partial<Becario> = {
+        id: 30,
+        usuario_id: 30,
+        lugar_practica_id: 10,
+        lugar_practica: agencia_villa_bolivar as LugarPractica,
+      };
+
+      becario_repo.findOne.mockResolvedValue(becario_mock);
+      asistencia_repo.findOne.mockResolvedValue(null);
+      lugar_repo.findOne.mockResolvedValue(agencia_villa_bolivar);
+      lugar_repo.find.mockResolvedValue([agencia_villa_bolivar]);
+
+      // ~124.5 m al norte (redondea a 125 m) con precision=45 => radio_efectivo=125 m => aceptado
+      const res_aceptado = await servicio.registrarIngreso({
+        becario_id: 30,
+        tipo: TipoAsistencia.PRACTICAS,
+        latitud: -16.498880,
+        longitud: -68.150000,
+        precision: 45,
+        lugar_practica_id: 10,
+      });
+
+      expect(res_aceptado.registro.dentro_de_radio).toBe(true);
+      expect(res_aceptado.registro.lugar_practica_id).toBe(10);
+      expect(res_aceptado.radio_efectivo_m).toBe(125);
+      expect(res_aceptado.distancia_metros).toBe(125);
+      expect(res_aceptado.sede_validada?.id).toBe(10);
+
+      // ~460 m al norte con precision=45 => radio_efectivo=125 m => rechazado (dentro_de_radio=false)
+      const res_rechazado = await servicio.registrarIngreso({
+        becario_id: 30,
+        tipo: TipoAsistencia.PRACTICAS,
+        latitud: -16.495863,
+        longitud: -68.150000,
+        precision: 45,
+        lugar_practica_id: 10,
+      });
+
+      expect(res_rechazado.registro.dentro_de_radio).toBe(false);
+      expect(res_rechazado.radio_efectivo_m).toBe(125);
+      expect(res_rechazado.distancia_metros).toBeGreaterThanOrEqual(458);
+      expect(res_rechazado.distancia_metros).toBeLessThanOrEqual(462);
+    });
+
+    it('usa autodetección como respaldo si la sede enviada queda fuera pero está físicamente dentro de otra agencia activa', async () => {
+      const agencia_central: Partial<LugarPractica> = {
+        id: 1,
+        nombre: 'Oficina Central',
+        latitud: -16.500054,
+        longitud: -68.173455,
+        radio_tolerancia_m: 50,
+      };
+      const agencia_obrajes: Partial<LugarPractica> = {
+        id: 13,
+        nombre: 'AGENCIA OBRAJES',
+        latitud: -16.528000,
+        longitud: -68.105000,
+        radio_tolerancia_m: 60,
+      };
+      const becario_mock: Partial<Becario> = {
+        id: 31,
+        usuario_id: 31,
+        lugar_practica_id: 1,
+        lugar_practica: agencia_central as LugarPractica,
+      };
+
+      becario_repo.findOne.mockResolvedValue(becario_mock);
+      asistencia_repo.findOne.mockResolvedValue(null);
+      lugar_repo.findOne.mockResolvedValue(agencia_central);
+      lugar_repo.find.mockResolvedValue([agencia_central, agencia_obrajes]);
+
+      // Ubicación a ~91 m de Obrajes con precisión 25 m (radio_efectivo = 80 + 25 = 105 m)
+      const res = await servicio.registrarIngreso({
+        becario_id: 31,
+        tipo: TipoAsistencia.PRACTICAS,
+        latitud: -16.527180,
+        longitud: -68.105000,
+        precision: 25,
+        lugar_practica_id: 1,
+      });
+
+      expect(res.registro.dentro_de_radio).toBe(true);
+      expect(res.registro.lugar_practica_id).toBe(13);
+      expect(res.sede_validada?.id).toBe(13);
+      expect(res.sede_validada?.nombre).toBe('AGENCIA OBRAJES');
+      expect(res.radio_efectivo_m).toBe(105);
+    });
+
+    it('evalúa geocerca con la fórmula unificada en registrarSalida() y devuelve distancia_metros, radio_efectivo_m y sede_validada', async () => {
+      const agencia_obrajes: Partial<LugarPractica> = {
+        id: 13,
+        nombre: 'AGENCIA OBRAJES',
+        latitud: -16.528000,
+        longitud: -68.105000,
+        radio_tolerancia_m: 60,
+      };
+      const becario_mock: Partial<Becario> = {
+        id: 32,
+        usuario_id: 32,
+        lugar_practica_id: 13,
+        lugar_practica: agencia_obrajes as LugarPractica,
+      };
+      const registro_abierto: Partial<RegistroAsistencia> = {
+        id: 500,
+        becario_id: 32,
+        tipo: TipoAsistencia.PRACTICAS,
+        hora_ingreso: '08:00:00',
+        hora_salida: null as any,
+        lugar_practica_id: 13,
+      };
+
+      becario_repo.findOne.mockResolvedValue(becario_mock);
+      asistencia_repo.findOne.mockResolvedValue(registro_abierto);
+      lugar_repo.findOne.mockResolvedValue(agencia_obrajes);
+      lugar_repo.find.mockResolvedValue([agencia_obrajes]);
+
+      const res_salida = await servicio.registrarSalida({
+        becario_id: 32,
+        tipo: TipoAsistencia.PRACTICAS,
+        latitud: -16.527180,
+        longitud: -68.105000,
+        precision: 30,
+        lugar_practica_id: 13,
+      });
+
+      expect(res_salida.dentro_de_radio_salida).toBe(true);
+      expect(res_salida.radio_efectivo_m).toBe(110);
+      expect(res_salida.distancia_metros).toBeLessThanOrEqual(110);
+      expect(res_salida.sede_validada?.id).toBe(13);
+      expect(res_salida.mensaje).toBe('Salida registrada correctamente');
     });
   });
 });

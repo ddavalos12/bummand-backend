@@ -11,6 +11,7 @@ import { Repository } from 'typeorm';
 import { UsuariosServicio } from '../usuarios/usuarios.servicio';
 import { Usuario, Rol, EstadoUsuario } from '../usuarios/entidades/usuario.entidad';
 import { Becario } from '../becarios/entidades/becario.entidad';
+import { normalizarBloquesLugarPractica } from '../lugares-practica/normalizar-bloques.utilidad';
 import { InicioSesionDto } from './dtos/inicio-sesion.dto';
 import { RegistroBecarioDto } from './dtos/registro-becario.dto';
 import { CambiarContrasenaDto } from '../usuarios/dtos/cambiar-contrasena.dto';
@@ -50,6 +51,17 @@ export class AutenticacionServicio {
             activo: horario.activo !== false,
           }))
       : [];
+    const lugar_practica_normalizado = ficha.lugar_practica
+      ? {
+          id: ficha.lugar_practica.id,
+          nombre: ficha.lugar_practica.nombre,
+          direccion: ficha.lugar_practica.direccion ?? null,
+          latitud: Number(ficha.lugar_practica.latitud),
+          longitud: Number(ficha.lugar_practica.longitud),
+          radio_tolerancia_m: Number(ficha.lugar_practica.radio_tolerancia_m),
+          bloques: normalizarBloquesLugarPractica(ficha.lugar_practica.bloques) ?? [],
+        }
+      : null;
     return {
       ...base,
       ci: ficha.ci ?? null,
@@ -63,6 +75,9 @@ export class AutenticacionServicio {
       horarios_apoyo,
       modalidad_pasajes: ficha.modalidad_pasajes ?? 'ida_y_vuelta',
       configuracion_pasajes_actividades: ficha.configuracion_pasajes_actividades ?? null,
+      lugar_practica_id: ficha.lugar_practica_id ?? lugar_practica_normalizado?.id ?? null,
+      lugar_practica: lugar_practica_normalizado,
+      lugarPractica: lugar_practica_normalizado,
     };
   }
 

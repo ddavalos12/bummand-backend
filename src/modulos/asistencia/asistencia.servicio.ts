@@ -42,10 +42,42 @@ import {
   parsearMinutosDesdeHora,
 } from '../../utilidades/fecha-bolivia.utilidad';
 
-const MARGEN_GPS_MAXIMO_M = 10;
+export const RADIO_MINIMO_OPERATIVO_M = 80;
+export const MARGEN_GPS_MAXIMO_M = 50;
 export const META_HORAS_SEMANAL = 9;
 export const META_HORAS_MENSUAL = 36;
 export const META_SEGUNDOS_MENSUAL = META_HORAS_MENSUAL * 3600;
+
+export interface SedeValidadaGeocerca {
+  id: number;
+  nombre: string;
+  radio_tolerancia_m: number;
+}
+
+export interface ResultadoCalculoRadioGeocerca {
+  radio_base_m: number;
+  margen_gps_m: number;
+  radio_efectivo_m: number;
+}
+
+export function calcularRadioEfectivoGeocerca(
+  radio_tolerancia_m?: number | null,
+  precision_gps?: number | null,
+): ResultadoCalculoRadioGeocerca {
+  const radio_base_m = Math.max(
+    Number(radio_tolerancia_m) || RADIO_MINIMO_OPERATIVO_M,
+    RADIO_MINIMO_OPERATIVO_M,
+  );
+  const margen_gps_m = Math.min(
+    Math.max(Number(precision_gps) || 0, 0),
+    MARGEN_GPS_MAXIMO_M,
+  );
+  return {
+    radio_base_m,
+    margen_gps_m,
+    radio_efectivo_m: radio_base_m + margen_gps_m,
+  };
+}
 
 export interface MovimientoExtractoAsistencia {
   id: number;
@@ -314,7 +346,164 @@ export class AsistenciaServicio {
     return { dentro: true };
   }
 
-  async registrarIngreso(dto: CoordenadasDto): Promise<{ registro: RegistroAsistencia; mensaje: string; advertencia?: string }> {
+  private esLugarRotativo(lugar: LugarPractica): boolean {
+    const nombre_lower = (lugar.nombre || '').toLowerCase();
+    return (
+      lugar.id === 2 ||
+      nombre_lower.includes('rotativa') ||
+      nombre_lower.includes('sucursales') ||
+      Number(lugar.radio_tolerancia_m) === 0
+    );
+  }
+
+  private async evaluarGeocercaPracticas(
+    dto: CoordenadasDto,
+    becario: Becario | null,
+    lugar_preferido_id?: number | null,
+  ): Promise<{
+    dentro_de_radio: boolean;
+    distancia_m: number;
+    radio_efectivo_m: number;
+    sede_validada: SedeValidadaGeocerca | null;
+    lugar_practica_id: number | null;
+    nombre_recinto_objetivo: string;
+  }> {
+    const { radio_efectivo_m: radio_defecto_m } = calcularRadioEfectivoGeocerca(
+      RADIO_MINIMO_OPERATIVO_M,
+      dto.precision,
+    );
+    let nombre_recinto_objetivo = 'Sede institucional';
+    let distancia_m = 999999;
+    let dentro_de_radio = false;
+    let radio_efectivo_m = radio_defecto_m;
+    let sede_validada: SedeValidadaGeocerca | null = null;
+    let lugar_practica_id: number | null = null;
+
+    let lugar_objetivo: LugarPractica | null = null;
+    const id_sede_solicitada = dto.lugar_practica_id ?? lugar_preferido_id ?? null;
+    if (id_sede_solicitada && this.lugarRepositorio) {
+      lugar_objetivo = await this.lugarRepositorio.findOne({
+        where: { id: id_sede_solicitada },
+      });
+    }
+    if (!lugar_objetivo && becario?.lugar_practica) {
+      lugar_objetivo = becario.lugar_practica;
+    }
+    if (!lugar_objetivo && becario?.lugar_practica_id && this.lugarRepositorio) {
+      lugar_objetivo = await this.lugarRepositorio.findOne({
+        where: { id: becario.lugar_practica_id },
+      });
+    }
+
+    if (lugar_objetivo) {
+      nombre_recinto_objetivo = lugar_objetivo.nombre;
+      lugar_practica_id = lugar_objetivo.id;
+      const radio_obj = Number(lugar_objetivo.radio_tolerancia_m) || RADIO_MINIMO_OPERATIVO_M;
+      const calculo_obj = calcularRadioEfectivoGeocerca(
+        lugar_objetivo.radio_tolerancia_m,
+        dto.precision,
+      );
+      radio_efectivo_m = calculo_obj.radio_efectivo_m;
+      sede_validada = {
+        id: lugar_objetivo.id,
+        nombre: lugar_objetivo.nombre,
+        radio_tolerancia_m: radio_obj,
+      };
+
+      if (this.esLugarRotativo(lugar_objetivo)) {
+        distancia_m = 0;
+        dentro_de_radio = dto.simulada !== true;
+      } else if (
+        lugar_objetivo.latitud !== null &&
+        lugar_objetivo.latitud !== undefined &&
+        lugar_objetivo.longitud !== null &&
+        lugar_objetivo.longitud !== undefined
+      ) {
+        distancia_m = calcularDistanciaMetros(
+          dto.latitud,
+          dto.longitud,
+          Number(lugar_objetivo.latitud),
+          Number(lugar_objetivo.longitud),
+        );
+        dentro_de_radio = dto.simulada !== true && distancia_m <= radio_efectivo_m;
+      }
+    }
+
+    // Respaldo de autodetección multisede contra todas las agencias activas de lugares_practica
+    if (!dentro_de_radio && this.lugarRepositorio) {
+      const sedes_institucionales = (await this.lugarRepositorio.find()) || [];
+      let mejor_coincidencia: {
+        sede: LugarPractica;
+        distancia: number;
+        radio_efectivo_m: number;
+      } | null = null;
+
+      for (const sede of sedes_institucionales) {
+        if (this.esLugarRotativo(sede)) {
+          continue;
+        }
+        if (
+          sede.latitud === null ||
+          sede.latitud === undefined ||
+          sede.longitud === null ||
+          sede.longitud === undefined
+        ) {
+          continue;
+        }
+        const d = calcularDistanciaMetros(
+          dto.latitud,
+          dto.longitud,
+          Number(sede.latitud),
+          Number(sede.longitud),
+        );
+        const { radio_efectivo_m: radio_eff_sede } = calcularRadioEfectivoGeocerca(
+          sede.radio_tolerancia_m,
+          dto.precision,
+        );
+        if (d <= radio_eff_sede && dto.simulada !== true) {
+          if (!mejor_coincidencia || d < mejor_coincidencia.distancia) {
+            mejor_coincidencia = {
+              sede,
+              distancia: d,
+              radio_efectivo_m: radio_eff_sede,
+            };
+          }
+        }
+      }
+
+      if (mejor_coincidencia) {
+        const { sede, distancia, radio_efectivo_m: radio_eff_match } = mejor_coincidencia;
+        nombre_recinto_objetivo = sede.nombre;
+        distancia_m = distancia;
+        radio_efectivo_m = radio_eff_match;
+        dentro_de_radio = true;
+        lugar_practica_id = sede.id;
+        sede_validada = {
+          id: sede.id,
+          nombre: sede.nombre,
+          radio_tolerancia_m: Number(sede.radio_tolerancia_m) || RADIO_MINIMO_OPERATIVO_M,
+        };
+      }
+    }
+
+    return {
+      dentro_de_radio,
+      distancia_m,
+      radio_efectivo_m,
+      sede_validada,
+      lugar_practica_id,
+      nombre_recinto_objetivo,
+    };
+  }
+
+  async registrarIngreso(dto: CoordenadasDto): Promise<{
+    registro: RegistroAsistencia;
+    mensaje: string;
+    advertencia?: string;
+    distancia_metros: number | null;
+    radio_efectivo_m: number;
+    sede_validada: SedeValidadaGeocerca | null;
+  }> {
     let becario = await this.becarioRepositorio.findOne({
       where: { usuario_id: dto.becario_id },
       relations: { lugar_practica: true, iglesia: true },
@@ -382,16 +571,18 @@ export class AsistenciaServicio {
       throw new ConflictException('Ya existe un ingreso abierto hoy. Registra la salida primero.');
     }
 
-    // Selección dinámica de la geocerca objetivo según modalidad de marcación
-    const margen = Math.min(Math.max(dto.precision || 0, 0), MARGEN_GPS_MAXIMO_M);
+    // Selección dinámica de la geocerca objetivo según modalidad de marcación con fórmula unificada
+    const calculo_base = calcularRadioEfectivoGeocerca(RADIO_MINIMO_OPERATIVO_M, dto.precision);
     let nombre_recinto_objetivo = 'Sede institucional';
     let distancia_m = 999999;
+    let radio_efectivo_m = calculo_base.radio_efectivo_m;
     let dentro_de_radio = false;
     let evento_objetivo_id: number | null = null;
+    let lugar_practica_id_usado: number | null = null;
+    let sede_validada: SedeValidadaGeocerca | null = null;
 
     if (tipo === TipoAsistencia.ACCIONES_SERVICIO) {
       // 1. Modalidad Acciones de Servicio:
-      // Busca primero si existe un Evento por dto.evento_id o activo para la fecha actual con TipoEvento.SERVICIO_DIACONAL (estado != EstadoEvento.CANCELADO)
       let evento_encontrado: Evento | null = null;
       if (this.eventoRepositorio) {
         if (dto.evento_id) {
@@ -434,8 +625,12 @@ export class AsistenciaServicio {
           evento_encontrado.titulo ||
           evento_encontrado.direccion_referencia ||
           'Acción de Servicio Diaconal';
-        const radio = evento_encontrado.radio_tolerancia_m || 100;
-        dentro_de_radio = dto.simulada !== true && distancia_m <= radio + margen;
+        const { radio_efectivo_m: radio_evento } = calcularRadioEfectivoGeocerca(
+          evento_encontrado.radio_tolerancia_m || 100,
+          dto.precision,
+        );
+        radio_efectivo_m = radio_evento;
+        dentro_de_radio = dto.simulada !== true && distancia_m <= radio_efectivo_m;
         evento_objetivo_id = evento_encontrado.id;
       } else {
         // Fallback contra la iglesia del becario o catálogo eclesial
@@ -454,8 +649,12 @@ export class AsistenciaServicio {
             Number(iglesia.longitud),
           );
           nombre_recinto_objetivo = iglesia.nombre;
-          const radio = iglesia.radio_tolerancia_m || 60;
-          dentro_de_radio = dto.simulada !== true && distancia_m <= radio + margen;
+          const { radio_efectivo_m: radio_iglesia } = calcularRadioEfectivoGeocerca(
+            iglesia.radio_tolerancia_m,
+            dto.precision,
+          );
+          radio_efectivo_m = radio_iglesia;
+          dentro_de_radio = dto.simulada !== true && distancia_m <= radio_efectivo_m;
         }
 
         // Autodetección si está en otra de las iglesias oficiales registradas en el sistema
@@ -474,8 +673,13 @@ export class AsistenciaServicio {
                 Number(igl.latitud),
                 Number(igl.longitud),
               );
-              if (d <= (igl.radio_tolerancia_m || 60) + margen && dto.simulada !== true) {
+              const { radio_efectivo_m: radio_igl } = calcularRadioEfectivoGeocerca(
+                igl.radio_tolerancia_m,
+                dto.precision,
+              );
+              if (d <= radio_igl && dto.simulada !== true) {
                 distancia_m = d;
+                radio_efectivo_m = radio_igl;
                 nombre_recinto_objetivo = igl.nombre;
                 dentro_de_radio = true;
                 break;
@@ -485,76 +689,71 @@ export class AsistenciaServicio {
         }
       }
     } else if (tipo === TipoAsistencia.ESCUELA_LIDERES) {
-      // 2. Modalidad Escuela de Líderes: valida contra la sede de formación institucional (Sede Central El Alto o sedes autorizadas)
+      // 2. Modalidad Escuela de Líderes: valida contra sede preferida o sedes autorizadas con fórmula unificada
       if (this.lugarRepositorio) {
         const sedes = (await this.lugarRepositorio.find()) || [];
         let sede_cercana = sedes[0] || null;
         let menor_distancia = 999999;
+        let radio_cercana = radio_efectivo_m;
         for (const sede of sedes) {
-          const d = calcularDistanciaMetros(dto.latitud, dto.longitud, Number(sede.latitud), Number(sede.longitud));
+          if (
+            sede.latitud === null ||
+            sede.latitud === undefined ||
+            sede.longitud === null ||
+            sede.longitud === undefined
+          ) {
+            continue;
+          }
+          const d = calcularDistanciaMetros(
+            dto.latitud,
+            dto.longitud,
+            Number(sede.latitud),
+            Number(sede.longitud),
+          );
+          const { radio_efectivo_m: radio_sede } = calcularRadioEfectivoGeocerca(
+            sede.radio_tolerancia_m,
+            dto.precision,
+          );
           if (d < menor_distancia) {
             menor_distancia = d;
             sede_cercana = sede;
+            radio_cercana = radio_sede;
           }
-          if (d <= (sede.radio_tolerancia_m || 60) + margen && dto.simulada !== true) {
+          if (d <= radio_sede && dto.simulada !== true) {
             distancia_m = d;
+            radio_efectivo_m = radio_sede;
             nombre_recinto_objetivo = `Escuela de Líderes (${sede.nombre})`;
+            lugar_practica_id_usado = sede.id;
+            sede_validada = {
+              id: sede.id,
+              nombre: sede.nombre,
+              radio_tolerancia_m: Number(sede.radio_tolerancia_m) || RADIO_MINIMO_OPERATIVO_M,
+            };
             dentro_de_radio = true;
             break;
           }
         }
         if (!dentro_de_radio && sede_cercana) {
           distancia_m = menor_distancia;
+          radio_efectivo_m = radio_cercana;
           nombre_recinto_objetivo = `Escuela de Líderes (${sede_cercana.nombre})`;
+          lugar_practica_id_usado = sede_cercana.id;
+          sede_validada = {
+            id: sede_cercana.id,
+            nombre: sede_cercana.nombre,
+            radio_tolerancia_m: Number(sede_cercana.radio_tolerancia_m) || RADIO_MINIMO_OPERATIVO_M,
+          };
         }
       }
     } else {
-      // 3. Modalidad Prácticas Preprofesionales: valida contra lugar_practica asignado o agencias autorizadas
-      let lugar_objetivo: LugarPractica | null = null;
-      if (dto.lugar_practica_id && this.lugarRepositorio) {
-        lugar_objetivo = await this.lugarRepositorio.findOne({ where: { id: dto.lugar_practica_id } });
-      }
-      if (!lugar_objetivo) {
-        lugar_objetivo = becario.lugar_practica;
-      }
-      if (lugar_objetivo) {
-        nombre_recinto_objetivo = lugar_objetivo.nombre;
-        const nombre_lower = (lugar_objetivo.nombre || '').toLowerCase();
-        const es_rotativo =
-          lugar_objetivo.id === 2 ||
-          nombre_lower.includes('rotativa') ||
-          nombre_lower.includes('sucursales') ||
-          Number(lugar_objetivo.radio_tolerancia_m) === 0;
-        if (es_rotativo) {
-          distancia_m = 0;
-          dentro_de_radio = dto.simulada !== true;
-        } else {
-          distancia_m = calcularDistanciaMetros(dto.latitud, dto.longitud, Number(lugar_objetivo.latitud), Number(lugar_objetivo.longitud));
-          dentro_de_radio = dto.simulada !== true && distancia_m <= lugar_objetivo.radio_tolerancia_m + margen;
-        }
-      }
-
-      // Soporte multisede y rotación de agencias Diaconía
-      if (!dentro_de_radio && this.lugarRepositorio) {
-        const sedes_institucionales = await this.lugarRepositorio.find();
-        for (const sede of sedes_institucionales) {
-          const nombre_sede_lower = (sede.nombre || '').toLowerCase();
-          if (
-            sede.id === 2 ||
-            nombre_sede_lower.includes('rotativa') ||
-            nombre_sede_lower.includes('sucursales')
-          ) {
-            continue;
-          }
-          const d = calcularDistanciaMetros(dto.latitud, dto.longitud, Number(sede.latitud), Number(sede.longitud));
-          if (d <= sede.radio_tolerancia_m + margen && dto.simulada !== true) {
-            nombre_recinto_objetivo = sede.nombre;
-            distancia_m = d;
-            dentro_de_radio = true;
-            break;
-          }
-        }
-      }
+      // 3. Modalidad Prácticas Preprofesionales: prioriza dto.lugar_practica_id, respalda con sede asignada y autodetección
+      const resultado_geo = await this.evaluarGeocercaPracticas(dto, becario);
+      dentro_de_radio = resultado_geo.dentro_de_radio;
+      distancia_m = resultado_geo.distancia_m;
+      radio_efectivo_m = resultado_geo.radio_efectivo_m;
+      sede_validada = resultado_geo.sede_validada;
+      lugar_practica_id_usado = resultado_geo.lugar_practica_id;
+      nombre_recinto_objetivo = resultado_geo.nombre_recinto_objetivo;
     }
 
     const evaluacion_horario = this.verificarPuntualidad(tipo, becario, ahora);
@@ -565,7 +764,9 @@ export class AsistenciaServicio {
         ? 'Escuela de Líderes Diaconales'
         : tipo === TipoAsistencia.ACCIONES_SERVICIO
           ? nombre_recinto_objetivo
-          : null);
+          : sede_validada && sede_validada.id !== becario.lugar_practica_id
+            ? sede_validada.nombre
+            : null);
 
     const registro = this.asistenciaRepositorio.create({
       becario_id: becario.id,
@@ -575,6 +776,7 @@ export class AsistenciaServicio {
       lat_ingreso: dto.latitud,
       lng_ingreso: dto.longitud,
       bloque: bloque_efectivo,
+      lugar_practica_id: lugar_practica_id_usado ?? dto.lugar_practica_id ?? null,
       confirmado_organizador: false,
       dentro_de_radio,
       dentro_de_horario: evaluacion_horario.dentro,
@@ -652,9 +854,12 @@ export class AsistenciaServicio {
     this.tiempoRealGateway?.notificarAsistencia({ accion: 'ingreso', registro });
 
     const nombre_sede = nombre_recinto_objetivo || 'Sede institucional';
+    const distancia_metros =
+      Number.isFinite(distancia_m) && distancia_m < 999999 ? Math.round(distancia_m) : null;
+    const radio_efectivo_redondeado = Math.round(radio_efectivo_m);
     let mensaje = dentro_de_radio
       ? `Ingreso registrado correctamente en ${nombre_sede}`
-      : `Ingreso registrado fuera de geocerca en ${nombre_sede} (${Math.round(distancia_m)}m)`;
+      : `Ingreso registrado fuera de geocerca en ${nombre_sede} (${distancia_metros ?? Math.round(distancia_m)}m / radio ${radio_efectivo_redondeado}m)`;
 
     if (evaluacion_horario.advertencia) {
       mensaje += `. ${evaluacion_horario.advertencia}`;
@@ -664,20 +869,32 @@ export class AsistenciaServicio {
       registro,
       mensaje,
       advertencia: evaluacion_horario.advertencia,
+      distancia_metros,
+      radio_efectivo_m: radio_efectivo_redondeado,
+      sede_validada,
     };
   }
 
-  async registrarSalida(dto: CoordenadasDto): Promise<{ registro: RegistroAsistencia; mensaje: string }> {
+  async registrarSalida(dto: CoordenadasDto): Promise<{
+    registro: RegistroAsistencia;
+    mensaje: string;
+    distancia_metros: number | null;
+    radio_efectivo_m: number;
+    sede_validada: SedeValidadaGeocerca | null;
+    dentro_de_radio_salida: boolean;
+  }> {
     const tipo = dto.tipo || TipoAsistencia.PRACTICAS;
     const bo_salida = obtenerFechaHoraBolivia(new Date());
     const hoy = new Date(bo_salida.anio, bo_salida.mes - 1, bo_salida.dia, 0, 0, 0, 0);
 
     let becario = await this.becarioRepositorio.findOne({
       where: { usuario_id: dto.becario_id },
+      relations: { lugar_practica: true, iglesia: true },
     });
     if (!becario) {
       becario = await this.becarioRepositorio.findOne({
         where: { id: dto.becario_id },
+        relations: { lugar_practica: true, iglesia: true },
       });
     }
     const id_busqueda = becario ? becario.id : dto.becario_id;
@@ -690,10 +907,87 @@ export class AsistenciaServicio {
       throw new NotFoundException('No existe un ingreso abierto hoy.');
     }
 
+    const calculo_base = calcularRadioEfectivoGeocerca(RADIO_MINIMO_OPERATIVO_M, dto.precision);
+    let distancia_m = 999999;
+    let radio_efectivo_m = calculo_base.radio_efectivo_m;
+    let sede_validada: SedeValidadaGeocerca | null = null;
+    let dentro_de_radio_salida = true;
+
+    if (typeof dto.latitud === 'number' && typeof dto.longitud === 'number') {
+      if (tipo === TipoAsistencia.PRACTICAS) {
+        const resultado_geo = await this.evaluarGeocercaPracticas(
+          dto,
+          becario,
+          registro_abierto.lugar_practica_id,
+        );
+        distancia_m = resultado_geo.distancia_m;
+        radio_efectivo_m = resultado_geo.radio_efectivo_m;
+        sede_validada = resultado_geo.sede_validada;
+        dentro_de_radio_salida = resultado_geo.dentro_de_radio;
+        if (!registro_abierto.lugar_practica_id && resultado_geo.lugar_practica_id) {
+          registro_abierto.lugar_practica_id = resultado_geo.lugar_practica_id;
+        }
+      } else if (tipo === TipoAsistencia.ESCUELA_LIDERES && this.lugarRepositorio) {
+        const sedes = (await this.lugarRepositorio.find()) || [];
+        let mejor_sede: LugarPractica | null = null;
+        let menor_distancia = 999999;
+        let radio_mejor = radio_efectivo_m;
+        dentro_de_radio_salida = false;
+        for (const sede of sedes) {
+          if (
+            sede.latitud === null ||
+            sede.latitud === undefined ||
+            sede.longitud === null ||
+            sede.longitud === undefined
+          ) {
+            continue;
+          }
+          const d = calcularDistanciaMetros(
+            dto.latitud,
+            dto.longitud,
+            Number(sede.latitud),
+            Number(sede.longitud),
+          );
+          const { radio_efectivo_m: radio_sede } = calcularRadioEfectivoGeocerca(
+            sede.radio_tolerancia_m,
+            dto.precision,
+          );
+          if (d < menor_distancia) {
+            menor_distancia = d;
+            mejor_sede = sede;
+            radio_mejor = radio_sede;
+          }
+          if (d <= radio_sede && dto.simulada !== true) {
+            distancia_m = d;
+            radio_efectivo_m = radio_sede;
+            dentro_de_radio_salida = true;
+            sede_validada = {
+              id: sede.id,
+              nombre: sede.nombre,
+              radio_tolerancia_m: Number(sede.radio_tolerancia_m) || RADIO_MINIMO_OPERATIVO_M,
+            };
+            if (!registro_abierto.lugar_practica_id) {
+              registro_abierto.lugar_practica_id = sede.id;
+            }
+            break;
+          }
+        }
+        if (!dentro_de_radio_salida && mejor_sede) {
+          distancia_m = menor_distancia;
+          radio_efectivo_m = radio_mejor;
+          sede_validada = {
+            id: mejor_sede.id,
+            nombre: mejor_sede.nombre,
+            radio_tolerancia_m: Number(mejor_sede.radio_tolerancia_m) || RADIO_MINIMO_OPERATIVO_M,
+          };
+        }
+      }
+    }
+
     registro_abierto.hora_salida = bo_salida.hora_hhmmss;
     registro_abierto.lat_salida = dto.latitud;
     registro_abierto.lng_salida = dto.longitud;
-    
+
     const segundos_trabajados = calcularSegundosEntreHoras(
       registro_abierto.hora_ingreso,
       registro_abierto.hora_salida,
@@ -707,7 +1001,22 @@ export class AsistenciaServicio {
 
     this.tiempoRealGateway?.notificarAsistencia({ accion: 'salida', registro: registro_abierto });
 
-    return { registro: registro_abierto, mensaje: 'Salida registrada correctamente' };
+    const distancia_metros =
+      Number.isFinite(distancia_m) && distancia_m < 999999 ? Math.round(distancia_m) : null;
+    const radio_efectivo_redondeado = Math.round(radio_efectivo_m);
+    const mensaje =
+      dentro_de_radio_salida || distancia_metros === null
+        ? 'Salida registrada correctamente'
+        : `Salida registrada fuera de geocerca en ${sede_validada?.nombre || 'Sede institucional'} (${distancia_metros}m / radio ${radio_efectivo_redondeado}m)`;
+
+    return {
+      registro: registro_abierto,
+      mensaje,
+      distancia_metros,
+      radio_efectivo_m: radio_efectivo_redondeado,
+      sede_validada,
+      dentro_de_radio_salida,
+    };
   }
 
   async confirmarOrganizador(

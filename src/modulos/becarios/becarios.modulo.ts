@@ -6,6 +6,7 @@ import { AsignacionPractica } from './entidades/asignacion-practica.entidad';
 import { ConfiguracionInstitucional } from './entidades/configuracion-institucional.entidad';
 import { DocumentoSemestralBecario } from './entidades/documento-semestral-becario.entidad';
 import { Usuario } from '../usuarios/entidades/usuario.entidad';
+import { LugarPractica } from '../lugares-practica/entidades/lugar-practica.entidad';
 import { BecariosControlador } from './becarios.controlador';
 import { BecariosServicio } from './becarios.servicio';
 
@@ -18,6 +19,7 @@ import { BecariosServicio } from './becarios.servicio';
       AsignacionPractica,
       ConfiguracionInstitucional,
       DocumentoSemestralBecario,
+      LugarPractica,
     ]),
   ],
   controllers: [BecariosControlador],

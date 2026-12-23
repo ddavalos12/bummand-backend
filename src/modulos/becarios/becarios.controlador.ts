@@ -55,7 +55,7 @@ export class BecariosControlador {
     return this.becariosServicio.listarDirectorioNombres();
   }
 
-  @Get('me')
+  @Get(['me', 'mi-perfil'])
   @Roles(Rol.BECARIO)
   @ApiOperation({
     summary: 'Obtener perfil del becario autenticado',

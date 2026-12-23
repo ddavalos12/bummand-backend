@@ -1,5 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Transform } from 'class-transformer';
 import { IsArray, IsNotEmpty, IsNumber, IsOptional, IsString, MaxLength } from 'class-validator';
+import { normalizarBloquesLugarPractica } from '../normalizar-bloques.utilidad';
 
 export class CrearLugarPracticaDto {
   @ApiProperty({
@@ -59,6 +61,7 @@ export class CrearLugarPracticaDto {
     type: [String],
   })
   @IsOptional()
+  @Transform(({ value }) => normalizarBloquesLugarPractica(value))
   @IsArray()
   @IsString({ each: true })
   bloques?: string[];

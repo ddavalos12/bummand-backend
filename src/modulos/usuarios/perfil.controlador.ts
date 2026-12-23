@@ -9,6 +9,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Becario } from '../becarios/entidades/becario.entidad';
 import { UsuariosServicio } from './usuarios.servicio';
+import { normalizarBloquesLugarPractica } from '../lugares-practica/normalizar-bloques.utilidad';
 
 @ApiTags('Perfil')
 @ApiBearerAuth('JWT-auth')
@@ -48,6 +49,17 @@ export class PerfilControlador {
         },
       });
       if (becario) {
+        const lugar_normalizado = becario.lugar_practica
+          ? {
+              id: becario.lugar_practica.id,
+              nombre: becario.lugar_practica.nombre,
+              direccion: becario.lugar_practica.direccion ?? null,
+              latitud: Number(becario.lugar_practica.latitud),
+              longitud: Number(becario.lugar_practica.longitud),
+              radio_tolerancia_m: Number(becario.lugar_practica.radio_tolerancia_m),
+              bloques: normalizarBloquesLugarPractica(becario.lugar_practica.bloques) ?? [],
+            }
+          : null;
         return {
           id: becario.id,
           becario_id: becario.id,
@@ -76,8 +88,9 @@ export class PerfilControlador {
           url_carnet: becario.url_carnet ?? null,
           url_kardex: becario.url_kardex ?? null,
           iglesia_nombre: becario.iglesia?.nombre ?? null,
-          lugarPractica: becario.lugar_practica,
-          lugar_practica: becario.lugar_practica,
+          lugar_practica_id: becario.lugar_practica_id ?? lugar_normalizado?.id ?? null,
+          lugarPractica: lugar_normalizado,
+          lugar_practica: lugar_normalizado,
           iglesia: becario.iglesia,
           supervisor: becario.supervisor,
         };

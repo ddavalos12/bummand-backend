@@ -10,6 +10,7 @@ import { Repository } from 'typeorm';
 import { Usuario, Rol, EstadoUsuario } from './entidades/usuario.entidad';
 import { CorreoUsuario } from './entidades/correo-usuario.entidad';
 import { Becario } from '../becarios/entidades/becario.entidad';
+import { normalizarBloquesLugarPractica } from '../lugares-practica/normalizar-bloques.utilidad';
 import { CrearUsuarioDto } from './dtos/crear-usuario.dto';
 import { ActualizarPerfilUsuarioDto } from './dtos/actualizar-perfil-usuario.dto';
 import { CambiarContrasenaDto } from './dtos/cambiar-contrasena.dto';
@@ -131,7 +132,10 @@ export class UsuariosServicio {
   async obtenerPorIdConRelaciones(id: number): Promise<Usuario | null> {
     return this.usuarioRepositorio.findOne({
       where: { id },
-      relations: { becario: { horarios_apoyo: true }, correos_adicionales: true },
+      relations: {
+        becario: { horarios_apoyo: true, lugar_practica: true },
+        correos_adicionales: true,
+      },
     });
   }
 
@@ -148,13 +152,16 @@ export class UsuariosServicio {
         { correo: correo_limpio },
         { correo_alternativo: correo_limpio },
       ],
-      relations: { becario: { horarios_apoyo: true }, correos_adicionales: true },
+      relations: {
+        becario: { horarios_apoyo: true, lugar_practica: true },
+        correos_adicionales: true,
+      },
     });
 
     if (!usuario) {
       usuario = await this.usuarioRepositorio.findOne({
         where: { correo },
-        relations: { becario: { horarios_apoyo: true } },
+        relations: { becario: { horarios_apoyo: true, lugar_practica: true } },
       });
     }
 
@@ -341,7 +348,10 @@ export class UsuariosServicio {
   async obtenerMiPerfilCompleto(usuario_id: number) {
     const usuario = await this.usuarioRepositorio.findOne({
       where: { id: usuario_id },
-      relations: { correos_adicionales: true, becario: { horarios_apoyo: true } },
+      relations: {
+        correos_adicionales: true,
+        becario: { horarios_apoyo: true, lugar_practica: true },
+      },
     });
     if (!usuario) {
       throw new NotFoundException('Usuario no encontrado');
@@ -351,7 +361,7 @@ export class UsuariosServicio {
     if (!becario && this.becarioRepositorio) {
       becario = (await this.becarioRepositorio.findOne({
         where: { usuario_id },
-        relations: { horarios_apoyo: true },
+        relations: { horarios_apoyo: true, lugar_practica: true },
       })) as any;
     }
 
@@ -367,6 +377,18 @@ export class UsuariosServicio {
             activo: h.activo !== false,
           }))
       : [];
+
+    const lugar_practica_normalizado = becario?.lugar_practica
+      ? {
+          id: becario.lugar_practica.id,
+          nombre: becario.lugar_practica.nombre,
+          direccion: becario.lugar_practica.direccion ?? null,
+          latitud: Number(becario.lugar_practica.latitud),
+          longitud: Number(becario.lugar_practica.longitud),
+          radio_tolerancia_m: Number(becario.lugar_practica.radio_tolerancia_m),
+          bloques: normalizarBloquesLugarPractica(becario.lugar_practica.bloques) ?? [],
+        }
+      : null;
 
     const becario_datos = becario
       ? {
@@ -384,6 +406,9 @@ export class UsuariosServicio {
           horarios_apoyo: horarios_apoyo_activos,
           horas_meta_mes: (becario as any).horas_meta_mes ?? 80,
           supervisor_id: becario.supervisor_id ?? null,
+          lugar_practica_id: becario.lugar_practica_id ?? lugar_practica_normalizado?.id ?? null,
+          lugar_practica: lugar_practica_normalizado,
+          lugarPractica: lugar_practica_normalizado,
         }
       : null;
 
@@ -412,6 +437,9 @@ export class UsuariosServicio {
       horarios_apoyo: becario_datos?.horarios_apoyo ?? [],
       horas_meta_mes: becario_datos?.horas_meta_mes ?? (becario_datos ? 80 : null),
       supervisor_id: becario_datos?.supervisor_id ?? null,
+      lugar_practica_id: becario_datos?.lugar_practica_id ?? null,
+      lugar_practica: becario_datos?.lugar_practica ?? null,
+      lugarPractica: becario_datos?.lugarPractica ?? null,
     };
   }
 

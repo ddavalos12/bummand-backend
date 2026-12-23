@@ -1,5 +1,6 @@
 import { Entity, PrimaryGeneratedColumn, Column, OneToMany } from 'typeorm';
 import { Becario } from '../../becarios/entidades/becario.entidad';
+import { normalizarBloquesLugarPractica } from '../normalizar-bloques.utilidad';
 
 @Entity('lugares_practica')
 export class LugarPractica {
@@ -21,7 +22,14 @@ export class LugarPractica {
   @Column({ name: 'radio_tolerancia_m', type: 'int' })
   radio_tolerancia_m: number;
 
-  @Column({ type: 'simple-array', nullable: true })
+  @Column({
+    type: 'simple-array',
+    nullable: true,
+    transformer: {
+      to: (valor: string[] | string | null | undefined) => normalizarBloquesLugarPractica(valor),
+      from: (valor: string[] | string | null | undefined) => normalizarBloquesLugarPractica(valor),
+    },
+  })
   bloques: string[] | null;
 
   // Getter/setter para compatibilidad con código existente

@@ -3,6 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Becario } from './entidades/becario.entidad';
 import { HorarioApoyo } from './entidades/horario-apoyo.entidad';
+import { AsignacionPractica } from './entidades/asignacion-practica.entidad';
 import { ConfiguracionInstitucional } from './entidades/configuracion-institucional.entidad';
 import { Usuario, Rol, EstadoUsuario } from '../usuarios/entidades/usuario.entidad';
 import { CrearBecarioDto } from './dtos/crear-becario.dto';
@@ -10,6 +11,7 @@ import { ActualizarBecarioDto } from './dtos/actualizar-becario.dto';
 import { ActualizarConfiguracionPasajesDto } from './dtos/actualizar-configuracion-pasajes.dto';
 import { Iglesia } from '../iglesias/entidades/iglesia.entidad';
 import { LugarPractica } from '../lugares-practica/entidades/lugar-practica.entidad';
+import { normalizarBloquesLugarPractica } from '../lugares-practica/normalizar-bloques.utilidad';
 import { hashearContrasena } from '../../utilidades/hash.utilidad';
 import {
   esRolMentor,
@@ -37,10 +39,92 @@ export class BecariosServicio {
     @Optional()
     @InjectRepository(ConfiguracionInstitucional)
     private readonly configuracionRepositorio?: Repository<ConfiguracionInstitucional>,
+    @Optional()
+    @InjectRepository(LugarPractica)
+    private readonly lugarPracticaRepositorio?: Repository<LugarPractica>,
+    @Optional()
+    @InjectRepository(AsignacionPractica)
+    private readonly asignacionPracticaRepositorio?: Repository<AsignacionPractica>,
   ) {}
 
   private confirmacion_datos_requerida = false;
   private fecha_ultima_orden_confirmacion: Date | null = null;
+
+  private normalizarLugarEnBecario(becario: Becario | null): Becario | null {
+    if (becario?.lugar_practica) {
+      becario.lugar_practica.bloques = normalizarBloquesLugarPractica(
+        becario.lugar_practica.bloques,
+      );
+    }
+    return becario;
+  }
+
+  async validarLugarPractica(lugar_practica_id: number): Promise<LugarPractica | null> {
+    if (!this.lugarPracticaRepositorio) {
+      return null;
+    }
+    const lugar = await this.lugarPracticaRepositorio.findOne({
+      where: { id: lugar_practica_id },
+    });
+    if (!lugar) {
+      throw new BadRequestException(
+        `El lugar de práctica con ID ${lugar_practica_id} no existe`,
+      );
+    }
+    lugar.bloques = normalizarBloquesLugarPractica(lugar.bloques);
+    return lugar;
+  }
+
+  private async sincronizarAsignacionPractica(
+    becario: Becario,
+    lugar_practica: LugarPractica | null,
+    lugar_practica_id: number,
+  ): Promise<void> {
+    if (!this.asignacionPracticaRepositorio) {
+      return;
+    }
+
+    let asignacion_objetivo: AsignacionPractica | null = null;
+    if (typeof this.asignacionPracticaRepositorio.find === 'function') {
+      const asignaciones = await this.asignacionPracticaRepositorio.find({
+        where: { becario_id: becario.id },
+        order: { id: 'DESC' },
+      });
+      if (Array.isArray(asignaciones) && asignaciones.length > 0) {
+        asignacion_objetivo =
+          asignaciones.find((a) => {
+            const estado_norm = (a.estado || '').trim().toLowerCase();
+            return estado_norm === 'vigente' || estado_norm === 'activo';
+          }) ?? asignaciones[0];
+      }
+    } else if (typeof this.asignacionPracticaRepositorio.findOne === 'function') {
+      asignacion_objetivo = await this.asignacionPracticaRepositorio.findOne({
+        where: { becario_id: becario.id },
+        order: { id: 'DESC' },
+      });
+    }
+
+    if (!asignacion_objetivo) {
+      return;
+    }
+
+    asignacion_objetivo.lugar_practica_id = lugar_practica_id;
+    asignacion_objetivo.lugar_practica =
+      lugar_practica ?? ({ id: lugar_practica_id } as LugarPractica);
+
+    if (becario.supervisor_id !== undefined) {
+      asignacion_objetivo.supervisor_id = becario.supervisor_id ?? null;
+    }
+
+    const bloques_sede = normalizarBloquesLugarPractica(lugar_practica?.bloques);
+    if (bloques_sede && bloques_sede.length > 0) {
+      asignacion_objetivo.area_departamento = bloques_sede[0];
+    } else if (becario.unidad) {
+      asignacion_objetivo.area_departamento = becario.unidad;
+    }
+
+    await this.asignacionPracticaRepositorio.save(asignacion_objetivo);
+  }
 
   async validarSupervisor(supervisor_id: number): Promise<void> {
     const supervisor = await this.usuarioRepositorio.findOne({ where: { id: supervisor_id } });
@@ -70,6 +154,11 @@ export class BecariosServicio {
 
     if (dto.supervisor_id) {
       await this.validarSupervisor(dto.supervisor_id);
+    }
+
+    let lugar_validado: LugarPractica | null = null;
+    if (dto.lugar_practica_id !== undefined && dto.lugar_practica_id !== null) {
+      lugar_validado = await this.validarLugarPractica(dto.lugar_practica_id);
     }
 
     let usuarioGuardado: Usuario | null = null;
@@ -114,15 +203,26 @@ export class BecariosServicio {
       horario_semanal: dto.horario_semanal || null,
       fecha_ingreso: fecha_ingreso_final,
       iglesia: dto.iglesia_id ? ({ id: dto.iglesia_id } as Iglesia) : null,
-      lugar_practica: dto.lugar_practica_id ? ({ id: dto.lugar_practica_id } as LugarPractica) : null,
+      iglesia_id: dto.iglesia_id ?? null,
+      lugar_practica: dto.lugar_practica_id
+        ? (lugar_validado ?? ({ id: dto.lugar_practica_id } as LugarPractica))
+        : null,
+      lugar_practica_id: dto.lugar_practica_id ?? null,
       supervisor: dto.supervisor_id ? ({ id: dto.supervisor_id } as Usuario) : null,
+      supervisor_id: dto.supervisor_id ?? null,
       usuario: usuarioGuardado,
       usuario_id: usuarioGuardado ? usuarioGuardado.id : null,
       url_carnet: dto.url_carnet || null,
       url_kardex: dto.url_kardex || null,
     });
 
-    return this.becarioRepositorio.save(nuevoBecario);
+    const guardado = await this.becarioRepositorio.save(nuevoBecario);
+
+    if (dto.lugar_practica_id !== undefined && dto.lugar_practica_id !== null) {
+      await this.sincronizarAsignacionPractica(guardado, lugar_validado, dto.lugar_practica_id);
+    }
+
+    return this.normalizarLugarEnBecario(guardado) ?? guardado;
   }
 
   async listar(usuario: Usuario): Promise<Becario[]> {
@@ -238,7 +338,7 @@ export class BecariosServicio {
   }
 
   async obtenerPorUsuario(usuario_id: number): Promise<Becario | null> {
-    return this.becarioRepositorio.findOne({
+    const becario = await this.becarioRepositorio.findOne({
       where: { usuario: { id: usuario_id } },
       relations: {
         usuario: true,
@@ -248,6 +348,7 @@ export class BecariosServicio {
         horarios_apoyo: true,
       },
     });
+    return this.normalizarLugarEnBecario(becario);
   }
 
   async asignarSupervisor(id: number, supervisor_id: number): Promise<Becario> {
@@ -303,6 +404,11 @@ export class BecariosServicio {
       await this.validarSupervisor(dto.supervisor_id);
     }
 
+    let lugar_validado: LugarPractica | null = null;
+    if (dto.lugar_practica_id !== undefined && dto.lugar_practica_id !== null) {
+      lugar_validado = await this.validarLugarPractica(dto.lugar_practica_id);
+    }
+
     // Actualizar usuario si hay nombre
     if (dto.nombre && becario.usuario) {
       becario.usuario.nombre = dto.nombre;
@@ -335,7 +441,9 @@ export class BecariosServicio {
       becario.iglesia_id = dto.iglesia_id || null;
     }
     if (dto.lugar_practica_id !== undefined) {
-      becario.lugar_practica = dto.lugar_practica_id ? ({ id: dto.lugar_practica_id } as LugarPractica) : null;
+      becario.lugar_practica = dto.lugar_practica_id
+        ? (lugar_validado ?? ({ id: dto.lugar_practica_id } as LugarPractica))
+        : null;
       becario.lugar_practica_id = dto.lugar_practica_id || null;
     }
     if (dto.supervisor_id !== undefined) {
@@ -343,7 +451,32 @@ export class BecariosServicio {
       becario.supervisor_id = dto.supervisor_id || null;
     }
 
-    return this.becarioRepositorio.save(becario);
+    const guardado = await this.becarioRepositorio.save(becario);
+
+    if (dto.lugar_practica_id !== undefined && dto.lugar_practica_id !== null) {
+      await this.sincronizarAsignacionPractica(guardado, lugar_validado, dto.lugar_practica_id);
+    }
+
+    const recargado = await this.becarioRepositorio.findOne({
+      where: { id: guardado.id ?? id },
+      relations: {
+        usuario: true,
+        supervisor: true,
+        lugar_practica: true,
+        iglesia: true,
+        horarios_apoyo: true,
+      },
+    });
+
+    if (recargado) {
+      if (lugar_validado && (!recargado.lugar_practica || recargado.lugar_practica.id !== lugar_validado.id)) {
+        recargado.lugar_practica = lugar_validado;
+        recargado.lugar_practica_id = lugar_validado.id;
+      }
+      return this.normalizarLugarEnBecario(recargado) ?? recargado;
+    }
+
+    return this.normalizarLugarEnBecario(guardado) ?? guardado;
   }
 
   private async obtenerConfiguracion(): Promise<ConfiguracionInstitucional | null> {
@@ -663,8 +796,12 @@ export class BecariosServicio {
       throw new NotFoundException(`Becario con ID ${becario_id} no encontrado`);
     }
 
-    if (datos.lugar_practica_id) {
+    let lugar_validado: LugarPractica | null = null;
+    if (datos.lugar_practica_id !== undefined && datos.lugar_practica_id !== null) {
+      lugar_validado = await this.validarLugarPractica(datos.lugar_practica_id);
       becario.lugar_practica_id = datos.lugar_practica_id;
+      becario.lugar_practica =
+        lugar_validado ?? ({ id: datos.lugar_practica_id } as LugarPractica);
     }
 
     const claves_dias: Record<number, string> = {
@@ -684,7 +821,15 @@ export class BecariosServicio {
       }
     }
     becario.horario_semanal = nuevo_horario_json;
-    await this.becarioRepositorio.save(becario);
+    const becario_guardado = await this.becarioRepositorio.save(becario);
+
+    if (datos.lugar_practica_id !== undefined && datos.lugar_practica_id !== null) {
+      await this.sincronizarAsignacionPractica(
+        becario_guardado,
+        lugar_validado,
+        datos.lugar_practica_id,
+      );
+    }
 
     if (!this.horarioRepositorio) return [];
 

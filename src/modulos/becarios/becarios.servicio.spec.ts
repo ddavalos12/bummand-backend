@@ -3,6 +3,8 @@ import { getRepositoryToken } from '@nestjs/typeorm';
 import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { BecariosServicio } from './becarios.servicio';
 import { Becario } from './entidades/becario.entidad';
+import { AsignacionPractica } from './entidades/asignacion-practica.entidad';
+import { LugarPractica } from '../lugares-practica/entidades/lugar-practica.entidad';
 import { Usuario, Rol, EstadoUsuario } from '../usuarios/entidades/usuario.entidad';
 import { ExcepcionBumand } from '../../nucleo/errores/excepcion-bumand';
 import { CODIGOS_ERROR } from '../../nucleo/errores/codigos-error.constante';
@@ -11,6 +13,8 @@ describe('BecariosServicio', () => {
   let servicio: BecariosServicio;
   let becario_repo: any;
   let usuario_repo: any;
+  let lugar_practica_repo: any;
+  let asignacion_practica_repo: any;
 
   beforeEach(async () => {
     becario_repo = {
@@ -28,11 +32,25 @@ describe('BecariosServicio', () => {
       save: jest.fn().mockImplementation((d) => Promise.resolve({ ...d })),
     };
 
+    lugar_practica_repo = {
+      findOne: jest.fn(),
+      find: jest.fn(),
+    };
+
+    asignacion_practica_repo = {
+      findOne: jest.fn(),
+      find: jest.fn().mockResolvedValue([]),
+      create: jest.fn().mockImplementation((d) => ({ ...d, id: 100 })),
+      save: jest.fn().mockImplementation((d) => Promise.resolve({ ...d })),
+    };
+
     const modulo: TestingModule = await Test.createTestingModule({
       providers: [
         BecariosServicio,
         { provide: getRepositoryToken(Becario), useValue: becario_repo },
         { provide: getRepositoryToken(Usuario), useValue: usuario_repo },
+        { provide: getRepositoryToken(LugarPractica), useValue: lugar_practica_repo },
+        { provide: getRepositoryToken(AsignacionPractica), useValue: asignacion_practica_repo },
       ],
     }).compile();
 
@@ -199,6 +217,163 @@ describe('BecariosServicio', () => {
           universidad: 'UMSA',
         }),
       ).rejects.toThrow('Ya existe un becario registrado con el C.I. 9107373');
+    });
+  });
+
+  describe('Sincronización de sede (lugar_practica_id) y asignaciones_practica', () => {
+    it('debe validar existencia de lugar_practica_id en actualizar(), sincronizar asignaciones_practica y devolver la nueva sede recargada', async () => {
+      const nueva_sede: Partial<LugarPractica> = {
+        id: 10,
+        nombre: 'AGENCIA DIACONIA VILLA BOLIVAR',
+        direccion: 'Zona Villa Bolívar',
+        latitud: -16.512345,
+        longitud: -68.165432,
+        radio_tolerancia_m: 60,
+        bloques: ['["Caja y Atención"]'] as unknown as string[],
+      };
+
+      const becario_actual: Partial<Becario> = {
+        id: 5,
+        usuario_id: 20,
+        nombre: 'José Marcos Suñagua',
+        lugar_practica_id: 1,
+        lugar_practica: { id: 1, nombre: 'Oficina Central' } as LugarPractica,
+      };
+
+      const becario_recargado: Partial<Becario> = {
+        ...becario_actual,
+        lugar_practica_id: 10,
+        lugar_practica: nueva_sede as LugarPractica,
+      };
+
+      const asignacion_vigente: Partial<AsignacionPractica> = {
+        id: 50,
+        becario_id: 5,
+        lugar_practica_id: 1,
+        area_departamento: 'Oficina Central',
+        estado: 'vigente',
+      };
+
+      becario_repo.findOne
+        .mockResolvedValueOnce(becario_actual)
+        .mockResolvedValueOnce(becario_recargado);
+      lugar_practica_repo.findOne.mockResolvedValue(nueva_sede);
+      asignacion_practica_repo.find.mockResolvedValue([asignacion_vigente]);
+
+      const resultado = await servicio.actualizar(
+        5,
+        { lugar_practica_id: 10 },
+        Rol.ADMINISTRADOR,
+        1,
+      );
+
+      expect(lugar_practica_repo.findOne).toHaveBeenCalledWith({ where: { id: 10 } });
+      expect(becario_repo.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: 5,
+          lugar_practica_id: 10,
+        }),
+      );
+      expect(asignacion_practica_repo.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: 50,
+          becario_id: 5,
+          lugar_practica_id: 10,
+          area_departamento: 'Caja y Atención',
+        }),
+      );
+      expect(resultado.lugar_practica_id).toBe(10);
+      expect(resultado.lugar_practica?.id).toBe(10);
+      expect(resultado.lugar_practica?.nombre).toBe('AGENCIA DIACONIA VILLA BOLIVAR');
+      expect(resultado.lugar_practica?.bloques).toEqual(['Caja y Atención']);
+    });
+
+    it('debe lanzar BadRequestException si lugar_practica_id no existe al actualizar o crear', async () => {
+      becario_repo.findOne.mockResolvedValue({ id: 5, usuario_id: 20 });
+      lugar_practica_repo.findOne.mockResolvedValue(null);
+
+      await expect(
+        servicio.actualizar(5, { lugar_practica_id: 999 }, Rol.ADMINISTRADOR, 1),
+      ).rejects.toThrow(BadRequestException);
+
+      becario_repo.findOne.mockResolvedValue(null);
+      await expect(
+        servicio.crear({
+          ci: '1234567',
+          nombre: 'Becario Prueba',
+          carrera: 'Sistemas',
+          universidad: 'UMSA',
+          lugar_practica_id: 999,
+        }),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('debe permitir actualizar sede aunque el becario no tenga registros previos en asignaciones_practica', async () => {
+      const nueva_sede: Partial<LugarPractica> = {
+        id: 13,
+        nombre: 'AGENCIA OBRAJES',
+        latitud: -16.528,
+        longitud: -68.105,
+        radio_tolerancia_m: 60,
+        bloques: ['Planta Baja'],
+      };
+
+      const becario_actual: Partial<Becario> = {
+        id: 8,
+        usuario_id: 28,
+        lugar_practica_id: 1,
+      };
+
+      becario_repo.findOne
+        .mockResolvedValueOnce(becario_actual)
+        .mockResolvedValueOnce({ ...becario_actual, lugar_practica_id: 13, lugar_practica: nueva_sede });
+      lugar_practica_repo.findOne.mockResolvedValue(nueva_sede);
+      asignacion_practica_repo.find.mockResolvedValue([]);
+
+      const resultado = await servicio.actualizar(
+        8,
+        { lugar_practica_id: 13 },
+        Rol.ADMINISTRADOR,
+        1,
+      );
+
+      expect(asignacion_practica_repo.save).not.toHaveBeenCalled();
+      expect(resultado.lugar_practica?.id).toBe(13);
+    });
+
+    it('debe validar y sincronizar sede en guardarHorarios() cuando se envía lugar_practica_id', async () => {
+      const nueva_sede: Partial<LugarPractica> = {
+        id: 4,
+        nombre: 'AGENCIA TUMUSLA',
+        latitud: -16.496233,
+        longitud: -68.141061,
+        radio_tolerancia_m: 80,
+        bloques: ['Plataforma'],
+      };
+      const asignacion_vigente: Partial<AsignacionPractica> = {
+        id: 61,
+        becario_id: 9,
+        lugar_practica_id: 1,
+        estado: 'vigente',
+      };
+
+      becario_repo.findOne.mockResolvedValue({ id: 9, lugar_practica_id: 1 });
+      lugar_practica_repo.findOne.mockResolvedValue(nueva_sede);
+      asignacion_practica_repo.find.mockResolvedValue([asignacion_vigente]);
+
+      await servicio.guardarHorarios(9, {
+        lugar_practica_id: 4,
+        dias: [{ dia_semana: 1, hora_inicio: '08:00', hora_fin: '12:00' }],
+      });
+
+      expect(lugar_practica_repo.findOne).toHaveBeenCalledWith({ where: { id: 4 } });
+      expect(asignacion_practica_repo.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: 61,
+          lugar_practica_id: 4,
+          area_departamento: 'Plataforma',
+        }),
+      );
     });
   });
 });
