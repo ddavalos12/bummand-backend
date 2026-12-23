@@ -1603,9 +1603,9 @@ export async function generarPdfCorteAsistenciaNativo(
   const doc = await PDFDocument.create();
   const fuente_regular = await doc.embedFont(StandardFonts.Helvetica);
   const fuente_negrita = await doc.embedFont(StandardFonts.HelveticaBold);
-  const ancho_pagina = 841.89;
-  const alto_pagina = 595.28;
-  const margen_x = 32;
+  const ancho_pagina = 595.28;
+  const alto_pagina = 841.89;
+  const margen_x = 28;
   const ancho_contenido = ancho_pagina - margen_x * 2;
 
   let pagina = doc.addPage([ancho_pagina, alto_pagina]);
@@ -1625,14 +1625,14 @@ export async function generarPdfCorteAsistenciaNativo(
     { titulo: 'DEMORA PROM.', valor: `${datos.promedio_demora} min` },
     { titulo: 'HORAS ACREDITADAS', valor: datos.total_horas_hms },
   ];
-  const ancho_kpi = (ancho_contenido - 24) / kpis.length;
+  const ancho_kpi = (ancho_contenido - 20) / kpis.length;
   for (let i = 0; i < kpis.length; i++) {
-    const x_k = margen_x + i * (ancho_kpi + 6);
+    const x_k = margen_x + i * (ancho_kpi + 5);
     pagina.drawRectangle({
       x: x_k,
-      y: y - 34,
+      y: y - 32,
       width: ancho_kpi,
-      height: 34,
+      height: 32,
       color: COLOR_FONDO_SUAVE,
       borderColor: COLOR_BORDE,
       borderWidth: 0.6,
@@ -1640,58 +1640,58 @@ export async function generarPdfCorteAsistenciaNativo(
     const t_txt = sanitizarWinAnsi(kpis[i].titulo);
     const v_txt = sanitizarWinAnsi(kpis[i].valor);
     pagina.drawText(t_txt, {
-      x: x_k + 8,
-      y: y - 12,
-      size: 6.8,
+      x: x_k + 6,
+      y: y - 11,
+      size: 6.1,
       font: fuente_negrita,
       color: COLOR_GRIS,
     });
     pagina.drawText(v_txt, {
-      x: x_k + 8,
-      y: y - 26,
-      size: 10.5,
+      x: x_k + 6,
+      y: y - 24,
+      size: 9.2,
       font: fuente_negrita,
       color: COLOR_AZUL_OSCURO,
     });
   }
-  y -= 44;
+  y -= 42;
 
   const columnas = [
-    { titulo: '#', ancho: 26 },
-    { titulo: 'BECARIO / CI / SEDE', ancho: 274 },
-    { titulo: 'FECHA', ancho: 70 },
-    { titulo: 'PROG.', ancho: 56 },
-    { titulo: 'GPS', ancho: 64 },
-    { titulo: 'HORAS', ancho: 68 },
-    { titulo: 'RETRASO', ancho: 68 },
-    { titulo: 'ESTADO', ancho: ancho_contenido - 626 },
+    { titulo: '#', ancho: 20 },
+    { titulo: 'BECARIO / CI / SEDE', ancho: 172 },
+    { titulo: 'FECHA', ancho: 54 },
+    { titulo: 'PROG.', ancho: 40 },
+    { titulo: 'GPS', ancho: 48 },
+    { titulo: 'HORAS', ancho: 48 },
+    { titulo: 'RETRASO', ancho: 48 },
+    { titulo: 'ESTADO', ancho: ancho_contenido - 430 },
   ];
 
   const dibujarCabecera = (): void => {
     pagina.drawRectangle({
       x: margen_x,
-      y: y - 19,
+      y: y - 18,
       width: ancho_contenido,
-      height: 19,
+      height: 18,
       color: COLOR_AZUL_OSCURO,
     });
     let x_col = margen_x;
     for (const col of columnas) {
       pagina.drawText(col.titulo, {
-        x: x_col + 4,
-        y: y - 12.5,
-        size: 7.4,
+        x: x_col + 3,
+        y: y - 12,
+        size: 6.7,
         font: fuente_negrita,
         color: COLOR_BLANCO,
       });
       x_col += col.ancho;
     }
-    y -= 19;
+    y -= 18;
   };
 
   dibujarCabecera();
 
-  const alto_fila = 17;
+  const alto_fila = 16;
   for (let i = 0; i < datos.filas.length; i++) {
     const fila = datos.filas[i];
     if (y - alto_fila < 38) {
@@ -1732,12 +1732,12 @@ export async function generarPdfCorteAsistenciaNativo(
     let x_col = margen_x;
     for (let c = 0; c < columnas.length; c++) {
       const col = columnas[c];
-      const max_chars = c === 1 ? 58 : c === 7 ? 26 : 16;
+      const max_chars = c === 1 ? 38 : c === 7 ? 20 : 12;
       const txt = sanitizarWinAnsi(celdas[c]).slice(0, max_chars);
       pagina.drawText(txt, {
-        x: x_col + 4,
-        y: y - 11.5,
-        size: 7.3,
+        x: x_col + 3,
+        y: y - 11,
+        size: 6.7,
         font: c === 0 || c === 4 ? fuente_negrita : fuente_regular,
         color: COLOR_TEXTO,
       });
@@ -1832,14 +1832,13 @@ function extraerBloquesHtmlParaNativo(html: string): BloqueHtmlExtraido[] {
 
 export async function generarPdfGenericoDesdeHtmlNativo(
   html: string,
-  opciones?: OpcionesGeneracionPdf,
+  _opciones?: OpcionesGeneracionPdf,
 ): Promise<Buffer> {
   const doc = await PDFDocument.create();
   const fuente_regular = await doc.embedFont(StandardFonts.Helvetica);
   const fuente_negrita = await doc.embedFont(StandardFonts.HelveticaBold);
-  const es_landscape = Boolean(opciones?.landscape);
-  const ancho_pagina = es_landscape ? 841.89 : 595.28;
-  const alto_pagina = es_landscape ? 595.28 : 841.89;
+  const ancho_pagina = 595.28;
+  const alto_pagina = 841.89;
   const margen_x = 36;
   const ancho_contenido = ancho_pagina - margen_x * 2;
 

@@ -798,7 +798,7 @@ describe('PdfServicio - Planillas Oficiales de Donación (Refrigerio y Transport
   });
 
   describe('Integración NavegadorPdfServicio y opción descontar_multas en PDFs de pasajes', () => {
-    it('delega generarPdf y métodos landscape a NavegadorPdfServicio.generarPdfDesdeHtml', async () => {
+    it('delega generarPdf y métodos de reportes en orientación vertical (landscape: false) a NavegadorPdfServicio.generarPdfDesdeHtml', async () => {
       const navegador_mock = {
         generarPdfDesdeHtml: jest.fn().mockResolvedValue(Buffer.from('PDF_NAVEGADOR')),
       } as unknown as NavegadorPdfServicio;
@@ -828,8 +828,9 @@ describe('PdfServicio - Planillas Oficiales de Donación (Refrigerio y Transport
       expect(navegador_mock.generarPdfDesdeHtml).toHaveBeenLastCalledWith(
         expect.any(String),
         {
-          landscape: true,
-          margin: { top: '8mm', right: '10mm', bottom: '8mm', left: '10mm' },
+          format: 'A4',
+          landscape: false,
+          margin: { top: '10mm', right: '10mm', bottom: '10mm', left: '10mm' },
         },
       );
     });
@@ -1975,6 +1976,285 @@ describe('PdfServicio - Planillas Oficiales de Donación (Refrigerio y Transport
       expect(doc.getPageCount()).toBe(1);
       const { width, height } = doc.getPage(0).getSize();
       expect(height).toBeGreaterThan(width);
+    });
+  });
+
+  describe('Orientación vertical A4 obligatoria en el 100% de los PDFs y consolidación sin duplicados en Escuela de Líderes', () => {
+    it('todos los reportes de PdfServicio invocan generarPdf con landscape: false (0 llamadas con landscape: true) y HTML en A4 portrait', async () => {
+      const navegador_mock = {
+        generarPdfDesdeHtml: jest.fn().mockResolvedValue(Buffer.from('PDF_VERTICAL_OK')),
+      };
+
+      const becario_base = {
+        id: 1,
+        usuario_id: 11,
+        ci: '9107373 LP',
+        carrera: 'Ingeniería de Sistemas',
+        universidad: 'UMSA',
+        lugar_practica: { nombre: 'Oficina Central' },
+        usuario: { nombre: 'Daniel Davalos Quiñonez' },
+        supervisor: { nombre: 'Franz Raul Salazar Vasquez' },
+      };
+
+      const servicio_todos = new PdfServicio(
+        { findOne: jest.fn().mockResolvedValue(null) } as never,
+        { find: jest.fn().mockResolvedValue([]) } as never,
+        { createQueryBuilder: jest.fn().mockReturnValue(crearConstructorConsultaMock([])) } as never,
+        {
+          find: jest.fn().mockResolvedValue([becario_base]),
+          findOne: jest.fn().mockResolvedValue(becario_base),
+        } as never,
+        { createQueryBuilder: jest.fn().mockReturnValue(crearConstructorConsultaMock([])) } as never,
+        { createQueryBuilder: jest.fn().mockReturnValue(crearConstructorConsultaMock([])) } as never,
+        {
+          findOne: jest.fn().mockResolvedValue(null),
+          createQueryBuilder: jest.fn().mockReturnValue(crearConstructorConsultaMock([])),
+        } as never,
+        { createQueryBuilder: jest.fn().mockReturnValue(crearConstructorConsultaMock([])) } as never,
+        { createQueryBuilder: jest.fn().mockReturnValue(crearConstructorConsultaMock([])) } as never,
+        navegador_mock as unknown as NavegadorPdfServicio,
+      );
+
+      await servicio_todos.generarPdfEvaluacionF03({ id: 1, becario: becario_base });
+      await servicio_todos.generarActaEventoPdf(1);
+      await servicio_todos.generarReporteEvaluacionSemestralPdf([]);
+      await servicio_todos.generarCorteAsistenciaPdf({
+        fecha_inicio: '2026-11-24',
+        fecha_fin: '2026-12-23',
+      });
+      await servicio_todos.generarExpedienteRecorridosEstudiantePdf({
+        becario_id: 1,
+        mes: '2026-12',
+      });
+      await servicio_todos.generarAsistenciaMensualEstudiantePdf({
+        becario_id: 1,
+        mes: '2026-12',
+      });
+      await servicio_todos.generarReporteRefrigerioPdf(1);
+      await servicio_todos.generarReporteRefrigeriosConsolidadoPdf({
+        fecha_inicio: '2026-11-24',
+        fecha_fin: '2026-12-23',
+      });
+      await servicio_todos.generarConsolidadoAuditoriaPdf({
+        fecha_inicio: '2026-11-24',
+        fecha_fin: '2026-12-23',
+      });
+      await servicio_todos.generarPasajesGeneralPdf({
+        fecha_inicio: '2026-11-24',
+        fecha_fin: '2026-12-23',
+      });
+      await servicio_todos.generarJustificacionesGeneralPdf({
+        fecha_inicio: '2026-11-24',
+        fecha_fin: '2026-12-23',
+      });
+      await servicio_todos.generarAsistenciaGeneralPdf({
+        fecha_inicio: '2026-11-24',
+        fecha_fin: '2026-12-23',
+      });
+      await servicio_todos.generarDonacionRefrigerioPdf({
+        fecha_inicio: '2026-11-24',
+        fecha_fin: '2026-12-23',
+      });
+      await servicio_todos.generarDonacionTransportePdf({
+        fecha_inicio: '2026-11-24',
+        fecha_fin: '2026-12-23',
+      });
+      await servicio_todos.generarAsistenciaEscuelaLideresPdf({
+        fecha_inicio: '2026-11-24',
+        fecha_fin: '2026-12-23',
+      });
+
+      expect(navegador_mock.generarPdfDesdeHtml).toHaveBeenCalledTimes(15);
+
+      const llamadas_landscape = navegador_mock.generarPdfDesdeHtml.mock.calls.filter(
+        ([, opciones]) => opciones?.landscape === true,
+      );
+      expect(llamadas_landscape).toHaveLength(0);
+
+      for (const [html, opciones] of navegador_mock.generarPdfDesdeHtml.mock.calls) {
+        expect(opciones?.landscape).toBe(false);
+        expect(html).not.toMatch(/size:\s*A4\s+landscape/i);
+        expect(html).toMatch(/size:\s*A4\s+portrait/i);
+      }
+
+      // Verificar que el motor nativo pdf-lib de Corte de Asistencia también emite páginas verticales A4 ([595.28, 841.89])
+      const navegador_caido = {
+        generarPdfDesdeHtml: jest
+          .fn()
+          .mockRejectedValue(new ServiceUnavailableException('Chromium no disponible')),
+      };
+      const servicio_nativo = new PdfServicio(
+        undefined,
+        undefined,
+        { createQueryBuilder: jest.fn().mockReturnValue(crearConstructorConsultaMock([])) } as never,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        navegador_caido as unknown as NavegadorPdfServicio,
+      );
+      const bufer_corte = await servicio_nativo.generarCorteAsistenciaPdf({
+        fecha_inicio: '2026-11-24',
+        fecha_fin: '2026-12-23',
+      });
+      const doc_corte = await PDFDocument.load(bufer_corte);
+      const { width, height } = doc_corte.getPage(0).getSize();
+      expect(height).toBeGreaterThan(width);
+      expect(Math.round(width)).toBe(595);
+      expect(Math.round(height)).toBe(842);
+    });
+
+    it('generarAsistenciaEscuelaLideresPdf consolida a Lizbeth Pacasi Machaca (marcación 2026-11-27 + permiso 2026-12-11) en exactamente 1 fila única con ambos permisos, suma multas y usa landscape: false', async () => {
+      const becarios_mock = [
+        { id: 10, ci: '9911223 LP', usuario: { nombre: 'Lizbeth Pacasi Machaca' } },
+        { id: 11, ci: '8822334 LP', usuario: { nombre: 'Adai Belen Huayta Cardozo' } },
+        { id: 12, ci: '7733445 LP', usuario: { nombre: 'Zulema Quispe Mamani' } },
+      ];
+
+      const registros_mock = [
+        {
+          id: 101,
+          becario_id: 10,
+          tipo: 'escuela_lideres',
+          fecha: new Date('2026-11-27T00:00:00Z'),
+          hora_prevista: '14:30',
+          hora_ingreso: '14:57:41',
+          minutos_retraso: 27,
+          becario: becarios_mock[0],
+        },
+        {
+          id: 102,
+          becario_id: 11,
+          tipo: 'escuela_lideres',
+          fecha: new Date('2026-11-27T00:00:00Z'),
+          hora_prevista: '14:30',
+          hora_ingreso: '14:22:10',
+          minutos_retraso: 0,
+          becario: becarios_mock[1],
+        },
+        {
+          id: 103,
+          becario_id: 12,
+          tipo: 'escuela_lideres',
+          fecha: new Date('2026-11-27T00:00:00Z'),
+          hora_prevista: '14:30',
+          hora_ingreso: '14:50:00',
+          minutos_retraso: 20,
+          becario: becarios_mock[2],
+        },
+      ];
+
+      const justificaciones_mock = [
+        {
+          id: 201,
+          becario_id: 10,
+          tipo_incidencia: 'escuela_lideres',
+          referencia_id: 101,
+          fecha_incidencia: new Date('2026-11-27T00:00:00Z'),
+          motivo: 'Motivos de la Universidad',
+          estado: 'aprobado_administracion',
+          becario: becarios_mock[0],
+        },
+        {
+          id: 202,
+          becario_id: 10,
+          tipo_incidencia: 'escuela_lideres',
+          referencia_id: null,
+          fecha_incidencia: new Date('2026-12-11T00:00:00Z'),
+          motivo: 'CITA DENTAL',
+          estado: 'aprobado_administracion',
+          becario: becarios_mock[0],
+        },
+      ];
+
+      const multas_mock = [
+        {
+          id: 301,
+          becario_id: 12,
+          asistencia_id: 103,
+          minutos_retraso: 20,
+          monto_bs: 20,
+          motivo: 'Retraso en Escuela de Líderes',
+          fecha_aplicacion: new Date('2026-11-27T14:50:00Z'),
+          becario: becarios_mock[2],
+        },
+        {
+          id: 302,
+          becario_id: 12,
+          asistencia_id: null,
+          minutos_retraso: 0,
+          monto_bs: 30,
+          motivo: 'Inasistencia en Escuela de Líderes',
+          fecha_aplicacion: new Date('2026-12-11T15:00:00Z'),
+          becario: becarios_mock[2],
+        },
+      ];
+
+      const servicio_pdf = new PdfServicio(
+        undefined,
+        undefined,
+        { createQueryBuilder: jest.fn().mockReturnValue(crearConstructorConsultaMock(registros_mock)) } as never,
+        { find: jest.fn().mockResolvedValue(becarios_mock) } as never,
+        undefined,
+        undefined,
+        undefined,
+        { createQueryBuilder: jest.fn().mockReturnValue(crearConstructorConsultaMock(justificaciones_mock)) } as never,
+        { createQueryBuilder: jest.fn().mockReturnValue(crearConstructorConsultaMock(multas_mock)) } as never,
+      );
+
+      const espia_pdf = jest
+        .spyOn(servicio_pdf, 'generarPdf')
+        .mockResolvedValue(Buffer.from('PDF_LIDERES_VERTICAL_UNICO'));
+
+      const res = await servicio_pdf.generarAsistenciaEscuelaLideresPdf({
+        fecha_inicio: '2026-11-24',
+        fecha_fin: '2026-12-23',
+      });
+
+      expect(res.bufer.toString()).toBe('PDF_LIDERES_VERTICAL_UNICO');
+      const [html, opciones] = espia_pdf.mock.calls[0];
+      expect(opciones).toEqual(
+        expect.objectContaining({
+          format: 'A4',
+          landscape: false,
+        }),
+      );
+      expect(html).toContain('size: A4 portrait; margin: 10mm;');
+      expect(html).not.toContain('A4 landscape');
+
+      const tbody_match = html.match(/<tbody>([\s\S]*?)<\/tbody>/);
+      expect(tbody_match).not.toBeNull();
+      const tbody = tbody_match![1];
+
+      // Exactamente 3 filas (1 por becario único, NUNCA 4 ni 5)
+      const filas_tr = tbody.match(/<tr\b/g) || [];
+      expect(filas_tr).toHaveLength(3);
+
+      // Lizbeth aparece EXACTAMENTE 1 vez en tbody
+      const apariciones_lizbeth = tbody.match(/Lizbeth Pacasi Machaca/g) || [];
+      expect(apariciones_lizbeth).toHaveLength(1);
+
+      // Zulema aparece EXACTAMENTE 1 vez con multas sumadas (20 + 30 = Bs 50,00)
+      const apariciones_zulema = tbody.match(/Zulema Quispe Mamani/g) || [];
+      expect(apariciones_zulema).toHaveLength(1);
+      expect(tbody).toContain('Bs 50,00');
+
+      // Ambos permisos y fechas de Lizbeth consolidados en su única fila
+      expect(tbody).toContain('2026-11-27');
+      expect(tbody).toContain('2026-12-11');
+      expect(tbody).toContain('14:57:41');
+      expect(tbody).toContain('Motivos de la Universidad');
+      expect(tbody).toContain('CITA DENTAL');
+
+      // Orden alfabético por nombre de becario: Adai -> Lizbeth -> Zulema
+      const pos_adai = tbody.indexOf('Adai Belen Huayta Cardozo');
+      const pos_lizbeth = tbody.indexOf('Lizbeth Pacasi Machaca');
+      const pos_zulema = tbody.indexOf('Zulema Quispe Mamani');
+      expect(pos_adai).toBeGreaterThan(-1);
+      expect(pos_lizbeth).toBeGreaterThan(pos_adai);
+      expect(pos_zulema).toBeGreaterThan(pos_lizbeth);
     });
   });
 });

@@ -155,13 +155,12 @@ function escaparTextoPdfWinAnsi(texto: string): string {
 
 export function generarPdfRespaldoDesdeHtml(
   html: string,
-  opciones?: OpcionesGeneracionPdf,
+  _opciones?: OpcionesGeneracionPdf,
 ): Buffer {
-  const es_landscape = Boolean(opciones?.landscape);
-  const ancho = es_landscape ? 842 : 595;
-  const alto = es_landscape ? 595 : 842;
+  const ancho = 595;
+  const alto = 842;
   const margen_x = 40;
-  const max_chars = es_landscape ? 115 : 82;
+  const max_chars = 82;
 
   const bloques = extraerBloquesDesdeHtml(html);
   const lineas_render: Array<{ texto: string; tamano: number; negrita: boolean }> = [];

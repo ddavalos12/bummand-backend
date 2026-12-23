@@ -402,8 +402,14 @@ export class PdfServicio {
     opciones?: OpcionesGeneracionPdf,
     respaldo_nativo?: () => Promise<Buffer>,
   ): Promise<Buffer> {
+    const opciones_verticales: OpcionesGeneracionPdf | undefined = opciones
+      ? { ...opciones, landscape: false }
+      : undefined;
     try {
-      return await this.obtenerNavegadorPdfServicio().generarPdfDesdeHtml(html, opciones);
+      return await this.obtenerNavegadorPdfServicio().generarPdfDesdeHtml(
+        html,
+        opciones_verticales,
+      );
     } catch (error) {
       const mensaje = error instanceof Error ? error.message : String(error);
       this.registrador.warn(
@@ -412,7 +418,7 @@ export class PdfServicio {
       if (respaldo_nativo) {
         return respaldo_nativo();
       }
-      return generarPdfGenericoDesdeHtmlNativo(html, opciones);
+      return generarPdfGenericoDesdeHtmlNativo(html, opciones_verticales);
     }
   }
 
@@ -915,12 +921,21 @@ export class PdfServicio {
         <head>
           <meta charset="UTF-8">
           <style>
+            @page {
+              size: A4 portrait;
+              margin: 10mm;
+            }
+            * {
+              box-sizing: border-box;
+              -webkit-print-color-adjust: exact;
+              print-color-adjust: exact;
+            }
             body {
               font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif;
               color: #1a2a3a;
               margin: 0;
               padding: 0;
-              font-size: 12px;
+              font-size: 9.5px;
             }
             .header {
               border-bottom: 3px solid #063A6B;
@@ -987,20 +1002,24 @@ export class PdfServicio {
             table {
               width: 100%;
               border-collapse: collapse;
+              table-layout: fixed;
               margin-top: 10px;
-              margin-bottom: 30px;
+              margin-bottom: 24px;
             }
             th, td {
               border: 1px solid #d1dbe3;
-              padding: 8px 10px;
+              padding: 5px 6px;
               text-align: left;
+              word-break: break-word;
+              overflow-wrap: break-word;
+              font-size: 8.5px;
             }
             th {
               background-color: #063A6B;
               color: #ffffff;
-              font-size: 11px;
+              font-size: 8px;
               text-transform: uppercase;
-              letter-spacing: 0.5px;
+              letter-spacing: 0.4px;
             }
             tr:nth-child(even) {
               background-color: #fcfdfe;
@@ -1062,12 +1081,12 @@ export class PdfServicio {
           <table>
             <thead>
               <tr>
-                <th style="width: 30px; text-align: center;">N°</th>
-                <th>Becario / Postulante</th>
-                <th>Carrera / Universidad</th>
-                <th style="width: 80px; text-align: center;">Hora Marcación</th>
-                <th style="width: 130px; text-align: center;">Estado y Distancia</th>
-                <th>Observación Técnica</th>
+                <th style="width: 5%; text-align: center;">N°</th>
+                <th style="width: 24%;">Becario / Postulante</th>
+                <th style="width: 22%;">Carrera / Universidad</th>
+                <th style="width: 12%; text-align: center;">Hora Marcación</th>
+                <th style="width: 18%; text-align: center;">Estado y Distancia</th>
+                <th style="width: 19%;">Observación Técnica</th>
               </tr>
             </thead>
             <tbody>
@@ -1086,7 +1105,11 @@ export class PdfServicio {
       </html>
     `;
 
-    return this.generarPdf(html);
+    return this.generarPdf(html, {
+      format: 'A4',
+      landscape: false,
+      margin: { top: '10mm', right: '10mm', bottom: '10mm', left: '10mm' },
+    });
   }
 
   generarReporteEvaluacionSemestralHtml(
@@ -1135,8 +1158,8 @@ export class PdfServicio {
       .map((r, i) => {
         return `
           <tr>
-            <td class="text-center" style="width: 30px;">${i + 1}</td>
-            <td class="font-bold text-left" style="width: 200px;">${r.nombre_completo}</td>
+            <td class="text-center">${i + 1}</td>
+            <td class="font-bold text-left">${r.nombre_completo}</td>
             <td class="text-left">${r.comentario_academico || '-'}</td>
             <td class="text-left">${r.comentario_iglesia || '-'}</td>
           </tr>
@@ -1163,8 +1186,8 @@ export class PdfServicio {
           <title>Consolidado Evaluación Semestral BUMAND</title>
           <style>
             @page {
-              size: A4 landscape;
-              margin: 8mm 10mm 8mm 10mm;
+              size: A4 portrait;
+              margin: 10mm;
             }
             * {
               box-sizing: border-box;
@@ -1176,23 +1199,23 @@ export class PdfServicio {
               margin: 0;
               padding: 0;
               color: #1e293b;
-              font-size: 8.5px;
-              line-height: 1.25;
+              font-size: 7.5px;
+              line-height: 1.2;
             }
             .header {
               text-align: center;
-              margin-bottom: 8px;
+              margin-bottom: 6px;
             }
             .header h1 {
               margin: 0;
-              font-size: 14px;
+              font-size: 13px;
               color: #24546a;
               text-transform: uppercase;
-              letter-spacing: 0.5px;
+              letter-spacing: 0.4px;
             }
             .header p {
               margin: 2px 0 0 0;
-              font-size: 9.5px;
+              font-size: 8.5px;
               color: #64748b;
               font-weight: 600;
             }
@@ -1200,18 +1223,21 @@ export class PdfServicio {
               width: 100%;
               border-collapse: collapse;
               table-layout: fixed;
-              margin-bottom: 10px;
+              margin-bottom: 8px;
             }
             table.data-table th, table.data-table td {
               border: 1px solid #cbd5dc;
-              padding: 3.5px 4px;
+              padding: 2.5px 2px;
               word-wrap: break-word;
+              word-break: break-word;
+              overflow-wrap: break-word;
+              font-size: 7.5px;
             }
             table.data-table th {
               background-color: #24546a;
               color: #ffffff;
               font-weight: 700;
-              font-size: 8px;
+              font-size: 6.6px;
               text-align: center;
               text-transform: uppercase;
             }
@@ -1241,44 +1267,44 @@ export class PdfServicio {
 
             .page-break {
               page-break-before: always;
-              padding-top: 10px;
+              padding-top: 8px;
             }
 
             .section-title {
-              font-size: 11px;
+              font-size: 9.5px;
               font-weight: bold;
               color: #24546a;
               border-bottom: 2px solid #24546a;
-              padding-bottom: 3px;
-              margin-top: 10px;
-              margin-bottom: 6px;
+              padding-bottom: 2px;
+              margin-top: 8px;
+              margin-bottom: 5px;
               text-transform: uppercase;
             }
 
             .flex-row {
               display: flex;
-              gap: 20px;
-              margin-top: 10px;
+              gap: 12px;
+              margin-top: 8px;
             }
             .flex-col {
               flex: 1;
             }
 
             .signatures {
-              margin-top: 35px;
+              margin-top: 30px;
               display: flex;
               justify-content: space-around;
             }
             .sign-col {
-              width: 250px;
+              width: 220px;
               text-align: center;
               border-top: 1px solid #24546a;
-              padding-top: 6px;
-              font-size: 9.5px;
+              padding-top: 5px;
+              font-size: 8.5px;
             }
             .footer-note {
-              margin-top: 15px;
-              font-size: 8px;
+              margin-top: 12px;
+              font-size: 7.5px;
               color: #94a3b8;
               text-align: center;
             }
@@ -1294,20 +1320,20 @@ export class PdfServicio {
           <table class="data-table">
             <thead>
               <tr>
-                <th style="width: 22px;">N°</th>
-                <th style="width: 140px;">Nombre Completo</th>
-                <th style="width: 55px;">C.I.</th>
-                <th style="width: 105px;">Universidad</th>
-                <th style="width: 100px;">Carrera</th>
-                <th style="width: 55px;">Modalidad</th>
-                <th style="width: 45px;">Prom.</th>
-                <th style="width: 48px;">Acad. (20p)</th>
-                <th style="width: 48px;">Iglesia (20p)</th>
-                <th style="width: 52px;">Prácticas (20p)</th>
-                <th style="width: 52px;">Líderes (20p)</th>
-                <th style="width: 52px;">Socioec. (20p)</th>
-                <th style="width: 45px;">Total (100p)</th>
-                <th style="width: 90px;">Calificación</th>
+                <th style="width: 3%;">N°</th>
+                <th style="width: 16%;">Nombre Completo</th>
+                <th style="width: 7%;">C.I.</th>
+                <th style="width: 10%;">Universidad</th>
+                <th style="width: 11%;">Carrera</th>
+                <th style="width: 6%;">Modalidad</th>
+                <th style="width: 5%;">Prom.</th>
+                <th style="width: 5.5%;">Acad. (20p)</th>
+                <th style="width: 5.5%;">Iglesia (20p)</th>
+                <th style="width: 5.5%;">Prácticas (20p)</th>
+                <th style="width: 5.5%;">Líderes (20p)</th>
+                <th style="width: 5.5%;">Socioec. (20p)</th>
+                <th style="width: 5.5%;">Total (100p)</th>
+                <th style="width: 9%;">Calificación</th>
               </tr>
             </thead>
             <tbody>
@@ -1326,10 +1352,10 @@ export class PdfServicio {
             <table class="data-table">
               <thead>
                 <tr>
-                  <th style="width: 25px;">N°</th>
-                  <th style="width: 160px;">Becario</th>
-                  <th>Comentario Académico</th>
-                  <th>Comentario Iglesia / Mentoría</th>
+                  <th style="width: 4%;">N°</th>
+                  <th style="width: 22%;">Becario</th>
+                  <th style="width: 37%;">Comentario Académico</th>
+                  <th style="width: 37%;">Comentario Iglesia / Mentoría</th>
                 </tr>
               </thead>
               <tbody>
@@ -1343,8 +1369,8 @@ export class PdfServicio {
                 <table class="data-table">
                   <thead>
                     <tr>
-                      <th>Calificación Oficial</th>
-                      <th style="width: 90px;">Rango</th>
+                      <th style="width: 70%;">Calificación Oficial</th>
+                      <th style="width: 30%;">Rango</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1358,8 +1384,8 @@ export class PdfServicio {
                 <table class="data-table">
                   <thead>
                     <tr>
-                      <th>Módulo de Evaluación</th>
-                      <th style="width: 90px;">Puntaje Máx.</th>
+                      <th style="width: 75%;">Módulo de Evaluación</th>
+                      <th style="width: 25%;">Puntaje Máx.</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1373,7 +1399,7 @@ export class PdfServicio {
               </div>
             </div>
 
-            <div style="margin-top: 20px; padding: 8px 12px; background-color: #eff4f6; border: 1px solid #cbd5dc; border-radius: 4px; font-size: 9px;">
+            <div style="margin-top: 14px; padding: 6px 10px; background-color: #eff4f6; border: 1px solid #cbd5dc; border-radius: 4px; font-size: 8px;">
               <strong>Revisado / Aprobado en sistema por:</strong> Mentor(a) de Evaluaciones (Coordinación Académica BUMAND) · Dirección Ejecutiva (Programa de Becas BUMAND) · Fecha y Hora de emisión: ${formatearFechaHoraBolivia()}
             </div>
 
@@ -1391,8 +1417,9 @@ export class PdfServicio {
   ): Promise<Buffer> {
     const html = this.generarReporteEvaluacionSemestralHtml(registros);
     return this.generarPdf(html, {
-      landscape: true,
-      margin: { top: '8mm', right: '10mm', bottom: '8mm', left: '10mm' },
+      format: 'A4',
+      landscape: false,
+      margin: { top: '10mm', right: '10mm', bottom: '10mm', left: '10mm' },
     });
   }
 
@@ -1546,32 +1573,37 @@ export class PdfServicio {
           <title>Corte Oficial de Asistencia - BUMAND</title>
           <style>
             @page {
-              size: A4 landscape;
-              margin: 8mm 10mm;
+              size: A4 portrait;
+              margin: 10mm;
+            }
+            * {
+              box-sizing: border-box;
+              -webkit-print-color-adjust: exact;
+              print-color-adjust: exact;
             }
             body {
               font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
               color: #1E293B;
               margin: 0;
               padding: 0;
-              font-size: 10px;
+              font-size: 8.5px;
             }
             .header-table {
               width: 100%;
               border-collapse: collapse;
               border-bottom: 2px solid #063A6B;
-              padding-bottom: 6px;
-              margin-bottom: 10px;
+              padding-bottom: 5px;
+              margin-bottom: 8px;
             }
             .header-title {
-              font-size: 15px;
+              font-size: 13px;
               font-weight: 800;
               color: #063A6B;
-              letter-spacing: 0.5px;
+              letter-spacing: 0.4px;
               text-transform: uppercase;
             }
             .header-subtitle {
-              font-size: 10px;
+              font-size: 8.5px;
               color: #5B6D77;
               font-weight: 600;
             }
@@ -1579,21 +1611,23 @@ export class PdfServicio {
               background: #F8FAFC;
               border: 1px solid #E2E8F0;
               border-radius: 6px;
-              padding: 6px 12px;
-              margin-bottom: 10px;
+              padding: 5px 10px;
+              margin-bottom: 8px;
               display: flex;
               justify-content: space-between;
-              font-size: 9.5px;
+              flex-wrap: wrap;
+              gap: 4px;
+              font-size: 8px;
             }
             .meta-item {
               display: inline-block;
-              margin-right: 20px;
+              margin-right: 12px;
             }
             .meta-label {
               color: #64748B;
               font-weight: bold;
               text-transform: uppercase;
-              font-size: 8.5px;
+              font-size: 7.5px;
             }
             .meta-val {
               color: #063A6B;
@@ -1603,54 +1637,59 @@ export class PdfServicio {
               width: 100%;
               display: table;
               table-layout: fixed;
-              margin-bottom: 10px;
+              margin-bottom: 8px;
             }
             .kpi-col {
               display: table-cell;
-              padding: 0 4px;
+              padding: 0 2.5px;
             }
             .kpi-card {
               border: 1px solid #CBD5E1;
-              border-radius: 6px;
-              padding: 6px 8px;
+              border-radius: 5px;
+              padding: 4px 5px;
               background: #FFFFFF;
               text-align: center;
             }
             .kpi-title {
-              font-size: 8px;
+              font-size: 6.8px;
               font-weight: bold;
               text-transform: uppercase;
               color: #64748B;
-              margin-bottom: 2px;
+              margin-bottom: 1px;
             }
             .kpi-value {
-              font-size: 14px;
+              font-size: 11px;
               font-weight: 900;
               color: #063A6B;
             }
             .tabla-datos {
               width: 100%;
               border-collapse: collapse;
-              font-size: 9px;
+              table-layout: fixed;
+              font-size: 7.8px;
             }
             .tabla-datos th {
               background-color: #063A6B;
               color: #FFFFFF;
-              padding: 5px 4px;
+              padding: 4px 3px;
               text-transform: uppercase;
-              font-size: 8px;
-              letter-spacing: 0.3px;
+              font-size: 7px;
+              letter-spacing: 0.2px;
               border: 1px solid #063A6B;
+              word-break: break-word;
             }
             .tabla-datos td {
-              padding: 4px;
+              padding: 3px 3.5px;
               border: 1px solid #E2E8F0;
+              word-break: break-word;
+              overflow-wrap: break-word;
+              vertical-align: middle;
             }
             .badge {
               display: inline-block;
-              padding: 2px 6px;
+              padding: 1.5px 4px;
               border-radius: 4px;
-              font-size: 8px;
+              font-size: 7px;
               font-weight: 700;
             }
             .badge-tipo {
@@ -1762,14 +1801,14 @@ export class PdfServicio {
           <table class="tabla-datos">
             <thead>
               <tr>
-                <th style="width: 25px;">#</th>
-                <th>Becario / Carnet</th>
-                <th style="width: 70px;">Fecha</th>
-                <th style="width: 80px;">Hora Prog.</th>
-                <th style="width: 80px;">Hora GPS</th>
-                <th style="width: 50px;">Horas</th>
-                <th style="width: 60px;">Retraso</th>
-                <th style="width: 90px;">Estado</th>
+                <th style="width: 4%;">#</th>
+                <th style="width: 28%;">Becario / Carnet</th>
+                <th style="width: 11%;">Fecha</th>
+                <th style="width: 9%;">Hora Prog.</th>
+                <th style="width: 10%;">Hora GPS</th>
+                <th style="width: 10%;">Horas</th>
+                <th style="width: 10%;">Retraso</th>
+                <th style="width: 18%;">Estado</th>
               </tr>
             </thead>
             <tbody>
@@ -1819,8 +1858,9 @@ export class PdfServicio {
     return this.generarPdf(
       html,
       {
-        landscape: true,
-        margin: { top: '8mm', right: '10mm', bottom: '8mm', left: '10mm' },
+        format: 'A4',
+        landscape: false,
+        margin: { top: '10mm', right: '10mm', bottom: '10mm', left: '10mm' },
       },
       () => generarPdfCorteAsistenciaNativo(datos_nativo_corte),
     );
@@ -2321,6 +2361,7 @@ export class PdfServicio {
             .tabla-datos {
               width: 100%;
               border-collapse: collapse;
+              table-layout: fixed;
               font-size: 8px;
             }
             .tabla-datos th {
@@ -2331,12 +2372,15 @@ export class PdfServicio {
               font-size: 7.2px;
               letter-spacing: 0.2px;
               border: 1px solid #063A6B;
+              word-break: break-word;
             }
             .tabla-datos td {
               padding: 2.5px 3.5px;
               border: 1px solid #E2E8F0;
               vertical-align: middle;
               line-height: 1.18;
+              word-break: break-word;
+              overflow-wrap: break-word;
             }
             .tabla-datos tr:nth-child(even) {
               background-color: #F8FAFC;
@@ -3500,7 +3544,11 @@ export class PdfServicio {
 
     const refrigerio_activo: Refrigerio = refrigerio!;
     const html = this.generarReporteRefrigerioHtml(refrigerio_activo);
-    const bufer = await this.generarPdf(html);
+    const bufer = await this.generarPdf(html, {
+      format: 'A4',
+      landscape: false,
+      margin: { top: '12mm', right: '15mm', bottom: '12mm', left: '15mm' },
+    });
 
     const fecha_limpia = refrigerio_activo.fecha
       ? refrigerio_activo.fecha.toString().split('T')[0].replace(/-/g, '_')
@@ -3565,18 +3613,19 @@ export class PdfServicio {
           <meta charset="UTF-8">
           <title>Consolidado Oficial de Refrigerios - BUMAND</title>
           <style>
-            @page { size: A4 landscape; margin: 10mm 12mm; }
-            body { font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif; color: #1E293B; font-size: 9px; margin: 0; padding: 0; }
-            .header-table { width: 100%; border-bottom: 2px solid #007BBE; padding-bottom: 6px; margin-bottom: 10px; }
-            .header-title { font-size: 14px; font-weight: 800; color: #007BBE; text-transform: uppercase; }
-            .kpi-row { display: table; width: 100%; margin-bottom: 12px; }
-            .kpi-col { display: table-cell; width: 25%; padding: 0 4px; }
-            .kpi-card { border: 1px solid #CBD5E1; border-radius: 6px; padding: 6px 10px; background: #F8FAFC; text-align: center; }
-            .kpi-val { font-size: 14px; font-weight: 900; color: #007BBE; font-family: monospace; }
-            .kpi-lbl { font-size: 7.5px; color: #64748B; text-transform: uppercase; font-weight: bold; }
-            table.tabla-datos { width: 100%; border-collapse: collapse; margin-top: 8px; }
-            table.tabla-datos th { background: #007BBE; color: #FFFFFF; border: 1px solid #005F92; padding: 5px 6px; font-size: 8px; text-transform: uppercase; }
-            table.tabla-datos td { border: 1px solid #CBD5E1; padding: 5px 6px; font-size: 8.5px; }
+            @page { size: A4 portrait; margin: 10mm; }
+            * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+            body { font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif; color: #1E293B; font-size: 8px; margin: 0; padding: 0; }
+            .header-table { width: 100%; border-bottom: 2px solid #007BBE; padding-bottom: 5px; margin-bottom: 8px; }
+            .header-title { font-size: 12.5px; font-weight: 800; color: #007BBE; text-transform: uppercase; }
+            .kpi-row { display: table; width: 100%; table-layout: fixed; margin-bottom: 10px; }
+            .kpi-col { display: table-cell; width: 25%; padding: 0 3px; }
+            .kpi-card { border: 1px solid #CBD5E1; border-radius: 5px; padding: 5px 6px; background: #F8FAFC; text-align: center; }
+            .kpi-val { font-size: 11.5px; font-weight: 900; color: #007BBE; font-family: monospace; }
+            .kpi-lbl { font-size: 6.8px; color: #64748B; text-transform: uppercase; font-weight: bold; }
+            table.tabla-datos { width: 100%; border-collapse: collapse; table-layout: fixed; margin-top: 6px; }
+            table.tabla-datos th { background: #007BBE; color: #FFFFFF; border: 1px solid #005F92; padding: 4px 3px; font-size: 7px; text-transform: uppercase; word-break: break-word; }
+            table.tabla-datos td { border: 1px solid #CBD5E1; padding: 3.5px 3.5px; font-size: 7.6px; word-break: break-word; overflow-wrap: break-word; vertical-align: middle; }
             .footer-nota { font-size: 7.5px; color: #94A3B8; text-align: right; margin-top: 10px; border-top: 1px solid #E2E8F0; padding-top: 3px; }
           </style>
         </head>
@@ -3625,15 +3674,15 @@ export class PdfServicio {
           <table class="tabla-datos">
             <thead>
               <tr>
-                <th style="width: 25px;">N°</th>
-                <th style="width: 75px;">Fecha</th>
-                <th>Dupla Encargada (2 Becarios)</th>
-                <th>Menú / Descripción</th>
-                <th style="width: 50px;">Raciones</th>
-                <th style="width: 80px;">Gasto Total</th>
-                <th style="width: 85px;">Devolución 100%</th>
-                <th>Receptor del Reembolso</th>
-                <th style="width: 85px;">Estado</th>
+                <th style="width: 4%;">N°</th>
+                <th style="width: 10%;">Fecha</th>
+                <th style="width: 20%;">Dupla Encargada (2 Becarios)</th>
+                <th style="width: 16%;">Menú / Descripción</th>
+                <th style="width: 7%;">Raciones</th>
+                <th style="width: 10%;">Gasto Total</th>
+                <th style="width: 10%;">Devolución 100%</th>
+                <th style="width: 14%;">Receptor del Reembolso</th>
+                <th style="width: 9%;">Estado</th>
               </tr>
             </thead>
             <tbody>
@@ -3694,7 +3743,11 @@ export class PdfServicio {
       fecha_fin: filtros.fecha_fin,
     });
 
-    const bufer = await this.generarPdf(html);
+    const bufer = await this.generarPdf(html, {
+      format: 'A4',
+      landscape: false,
+      margin: { top: '10mm', right: '10mm', bottom: '10mm', left: '10mm' },
+    });
     const nombre_archivo = `Formulario_Contabilidad_Refrigerios_${(filtros.fecha_inicio || 'inicio').replace(/-/g, '_')}_a_${(filtros.fecha_fin || 'fin').replace(/-/g, '_')}.pdf`;
 
     return { bufer, nombre_archivo };
@@ -3938,7 +3991,11 @@ export class PdfServicio {
       total_monto_refrigerios,
     });
 
-    const bufer = await this.generarPdf(html);
+    const bufer = await this.generarPdf(html, {
+      format: 'A4',
+      landscape: false,
+      margin: { top: '12mm', right: '15mm', bottom: '12mm', left: '15mm' },
+    });
     const nombre_archivo = `Formulario_Contabilidad_RSD_BUMAND_${(filtros.fecha_inicio || 'inicio').replace(/-/g, '_')}_a_${(filtros.fecha_fin || 'fin').replace(/-/g, '_')}.pdf`;
 
     return { bufer, nombre_archivo };
@@ -4137,14 +4194,14 @@ export class PdfServicio {
           <table class="tabla-datos">
             <thead>
               <tr>
-                <th style="width: 28px;">#</th>
-                <th>Becario / Carnet</th>
-                <th style="width: 95px;">Mes</th>
-                <th style="width: 70px;">Total Tramos</th>
-                <th style="width: 90px; text-align: right;">Gasto Bruto</th>
-                <th style="width: 95px; text-align: right;">80% Reconocido</th>
-                <th style="width: 85px; text-align: right;">(-) Multas</th>
-                <th style="width: 95px; text-align: right;">Líquido Pagable</th>
+                <th style="width: 4%;">#</th>
+                <th style="width: 27%;">Becario / Carnet</th>
+                <th style="width: 12%;">Mes</th>
+                <th style="width: 9%;">Total Tramos</th>
+                <th style="width: 12%; text-align: right;">Gasto Bruto</th>
+                <th style="width: 12%; text-align: right;">80% Reconocido</th>
+                <th style="width: 11%; text-align: right;">(-) Multas</th>
+                <th style="width: 13%; text-align: right;">Líquido Pagable</th>
               </tr>
             </thead>
             <tbody>
@@ -4173,15 +4230,15 @@ export class PdfServicio {
           <table class="tabla-datos">
             <thead>
               <tr>
-                <th style="width: 25px;">#</th>
-                <th style="width: 140px;">Becario / Carnet</th>
-                <th style="width: 65px;">Fecha</th>
-                <th style="width: 45px;">Tramo</th>
-                <th style="width: 90px;">Transporte</th>
-                <th>Ruta y Calles Declaradas (Origen &rarr; Calles &rarr; Destino)</th>
-                <th style="width: 55px; text-align: right;">Tarifa</th>
-                <th style="width: 65px; text-align: right;">80% (Bs)</th>
-                <th style="width: 75px;">Estado</th>
+                <th style="width: 4%;">#</th>
+                <th style="width: 19%;">Becario / Carnet</th>
+                <th style="width: 10%;">Fecha</th>
+                <th style="width: 7%;">Tramo</th>
+                <th style="width: 10%;">Transporte</th>
+                <th style="width: 22%;">Ruta y Calles Declaradas (Origen &rarr; Calles &rarr; Destino)</th>
+                <th style="width: 9%; text-align: right;">Tarifa</th>
+                <th style="width: 9%; text-align: right;">80% (Bs)</th>
+                <th style="width: 10%;">Estado</th>
               </tr>
             </thead>
             <tbody>
@@ -4207,24 +4264,25 @@ export class PdfServicio {
           <meta charset="UTF-8" />
           <title>FORMULARIO PARA CONTABILIDAD Y RSD - LIQUIDACIÓN DE PASAJES</title>
           <style>
-            @page { size: A4 landscape; margin: 8mm 10mm; }
-            body { font-family: Helvetica, Arial, sans-serif; color: #1E293B; margin: 0; padding: 0; font-size: 9px; }
-            .header-table { width: 100%; border-collapse: collapse; border-bottom: 2px solid #007BBE; margin-bottom: 8px; }
-            .header-title { font-size: 14px; font-weight: bold; color: #007BBE; text-transform: uppercase; }
-            .header-subtitle { font-size: 9.5px; color: #5B6D77; font-weight: 600; }
-            .meta-table { width: 100%; border-collapse: collapse; background: #F8FAFC; border: 1px solid #E2E8F0; margin-bottom: 8px; font-size: 8.5px; }
-            .meta-table td { padding: 5px 10px; }
+            @page { size: A4 portrait; margin: 10mm; }
+            * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+            body { font-family: Helvetica, Arial, sans-serif; color: #1E293B; margin: 0; padding: 0; font-size: 8px; }
+            .header-table { width: 100%; border-collapse: collapse; border-bottom: 2px solid #007BBE; margin-bottom: 6px; }
+            .header-title { font-size: 12px; font-weight: bold; color: #007BBE; text-transform: uppercase; }
+            .header-subtitle { font-size: 8.5px; color: #5B6D77; font-weight: 600; }
+            .meta-table { width: 100%; border-collapse: collapse; background: #F8FAFC; border: 1px solid #E2E8F0; margin-bottom: 6px; font-size: 7.8px; }
+            .meta-table td { padding: 4px 8px; }
             .meta-label { color: #64748B; font-weight: bold; text-transform: uppercase; }
             .meta-val { color: #063A6B; font-weight: bold; }
-            .kpi-row { width: 100%; display: table; table-layout: fixed; margin-bottom: 8px; }
-            .kpi-col { display: table-cell; padding: 0 3px; }
-            .kpi-card { border: 1px solid #CBD5E1; padding: 5px 6px; background: #FFFFFF; text-align: center; }
-            .kpi-title { font-size: 7.5px; font-weight: bold; text-transform: uppercase; color: #64748B; margin-bottom: 2px; }
-            .kpi-value { font-size: 12px; font-weight: bold; color: #007BBE; }
-            .nota-volumen { background: #EFF6FF; border: 1px solid #93C5FD; color: #1E3A8A; padding: 6px 10px; margin-bottom: 8px; font-size: 8.5px; }
-            .tabla-datos { width: 100%; border-collapse: collapse; font-size: 8px; }
-            .tabla-datos th { background-color: #007BBE; color: #FFFFFF; padding: 4px; text-transform: uppercase; font-size: 7.5px; border: 1px solid #007BBE; }
-            .tabla-datos td { padding: 3px 4px; border: 1px solid #CBD5E1; vertical-align: middle; }
+            .kpi-row { width: 100%; display: table; table-layout: fixed; margin-bottom: 6px; }
+            .kpi-col { display: table-cell; padding: 0 2px; }
+            .kpi-card { border: 1px solid #CBD5E1; padding: 4px 5px; background: #FFFFFF; text-align: center; }
+            .kpi-title { font-size: 6.6px; font-weight: bold; text-transform: uppercase; color: #64748B; margin-bottom: 1px; }
+            .kpi-value { font-size: 10.5px; font-weight: bold; color: #007BBE; }
+            .nota-volumen { background: #EFF6FF; border: 1px solid #93C5FD; color: #1E3A8A; padding: 5px 8px; margin-bottom: 6px; font-size: 7.8px; }
+            .tabla-datos { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 7.5px; }
+            .tabla-datos th { background-color: #007BBE; color: #FFFFFF; padding: 3.5px 3px; text-transform: uppercase; font-size: 6.8px; border: 1px solid #007BBE; word-break: break-word; }
+            .tabla-datos td { padding: 2.5px 3px; border: 1px solid #CBD5E1; vertical-align: middle; word-break: break-word; overflow-wrap: break-word; }
             .fila-total { background: #F1F5F9; font-weight: bold; }
             .tc { text-align: center; }
             .tr { text-align: right; }
@@ -4329,7 +4387,11 @@ export class PdfServicio {
       </html>
     `;
 
-    const bufer = await this.generarPdf(html);
+    const bufer = await this.generarPdf(html, {
+      format: 'A4',
+      landscape: false,
+      margin: { top: '10mm', right: '10mm', bottom: '10mm', left: '10mm' },
+    });
     const nombre_archivo = `Formulario_Contabilidad_Pasajes_${(opciones.fecha_inicio || 'general').replace(/-/g, '_')}_a_${(opciones.fecha_fin || 'actual').replace(/-/g, '_')}.pdf`;
 
     return { bufer, nombre_archivo };
@@ -4440,23 +4502,24 @@ export class PdfServicio {
           <meta charset="UTF-8" />
           <title>Consolidado General de Justificaciones - BUMAND</title>
           <style>
-            @page { size: A4 landscape; margin: 8mm 10mm; }
-            body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; color: #1E293B; margin: 0; padding: 0; font-size: 9px; }
-            .header-table { width: 100%; border-collapse: collapse; border-bottom: 2px solid #007BBE; padding-bottom: 6px; margin-bottom: 10px; }
-            .header-title { font-size: 15px; font-weight: 800; color: #007BBE; text-transform: uppercase; }
-            .header-subtitle { font-size: 10px; color: #5B6D77; font-weight: 600; }
-            .meta-box { background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 6px; padding: 6px 12px; margin-bottom: 10px; display: flex; justify-content: space-between; font-size: 8.5px; }
+            @page { size: A4 portrait; margin: 10mm; }
+            * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+            body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; color: #1E293B; margin: 0; padding: 0; font-size: 8px; }
+            .header-table { width: 100%; border-collapse: collapse; border-bottom: 2px solid #007BBE; padding-bottom: 5px; margin-bottom: 8px; }
+            .header-title { font-size: 13px; font-weight: 800; color: #007BBE; text-transform: uppercase; }
+            .header-subtitle { font-size: 9px; color: #5B6D77; font-weight: 600; }
+            .meta-box { background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 6px; padding: 5px 10px; margin-bottom: 8px; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px; font-size: 8px; }
             .meta-label { color: #64748B; font-weight: bold; text-transform: uppercase; }
             .meta-val { color: #063A6B; font-weight: 800; }
-            .kpi-row { width: 100%; display: table; table-layout: fixed; margin-bottom: 10px; }
-            .kpi-col { display: table-cell; padding: 0 4px; }
-            .kpi-card { border: 1px solid #CBD5E1; border-radius: 6px; padding: 6px 8px; background: #FFFFFF; text-align: center; }
-            .kpi-title { font-size: 8px; font-weight: bold; text-transform: uppercase; color: #64748B; margin-bottom: 2px; }
-            .kpi-value { font-size: 13px; font-weight: 900; color: #007BBE; }
-            .tabla-datos { width: 100%; border-collapse: collapse; font-size: 8.5px; }
-            .tabla-datos th { background-color: #007BBE; color: #FFFFFF; padding: 5px 4px; text-transform: uppercase; font-size: 8px; letter-spacing: 0.3px; border: 1px solid #007BBE; }
-            .tabla-datos td { padding: 4px; border: 1px solid #E2E8F0; vertical-align: middle; }
-            .badge { display: inline-block; padding: 2px 5px; border-radius: 4px; font-size: 7.5px; font-weight: bold; }
+            .kpi-row { width: 100%; display: table; table-layout: fixed; margin-bottom: 8px; }
+            .kpi-col { display: table-cell; padding: 0 3px; }
+            .kpi-card { border: 1px solid #CBD5E1; border-radius: 5px; padding: 5px 6px; background: #FFFFFF; text-align: center; }
+            .kpi-title { font-size: 7px; font-weight: bold; text-transform: uppercase; color: #64748B; margin-bottom: 2px; }
+            .kpi-value { font-size: 11.5px; font-weight: 900; color: #007BBE; }
+            .tabla-datos { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 7.5px; }
+            .tabla-datos th { background-color: #007BBE; color: #FFFFFF; padding: 4px 3px; text-transform: uppercase; font-size: 6.8px; letter-spacing: 0.2px; border: 1px solid #007BBE; word-break: break-word; }
+            .tabla-datos td { padding: 3px 3px; border: 1px solid #E2E8F0; vertical-align: middle; word-break: break-word; overflow-wrap: break-word; }
+            .badge { display: inline-block; padding: 1.5px 4px; border-radius: 4px; font-size: 6.8px; font-weight: bold; }
             .badge-tipo { background: #E0F2FE; color: #0369A1; }
             .badge-aprobado { background: #D1FAE5; color: #065F46; }
             .badge-pendiente { background: #FEF3C7; color: #92400E; }
@@ -4522,15 +4585,15 @@ export class PdfServicio {
           <table class="tabla-datos">
             <thead>
               <tr>
-                <th style="width: 25px;">#</th>
-                <th style="width: 140px;">Becario / Carnet</th>
-                <th style="width: 70px;">Fecha Inc.</th>
-                <th style="width: 100px;">Actividad Afectada</th>
-                <th style="width: 150px;">Motivo Sintético</th>
-                <th>Explicación y Fundamentación</th>
-                <th style="width: 60px;">Adjunto</th>
-                <th style="width: 85px;">Estado</th>
-                <th style="width: 120px;">Observación / Resolución</th>
+                <th style="width: 3.5%;">#</th>
+                <th style="width: 16%;">Becario / Carnet</th>
+                <th style="width: 9%;">Fecha Inc.</th>
+                <th style="width: 11%;">Actividad Afectada</th>
+                <th style="width: 13.5%;">Motivo Sintético</th>
+                <th style="width: 17%;">Explicación y Fundamentación</th>
+                <th style="width: 8%;">Adjunto</th>
+                <th style="width: 9.5%;">Estado</th>
+                <th style="width: 12.5%;">Observación / Resolución</th>
               </tr>
             </thead>
             <tbody>
@@ -4556,7 +4619,11 @@ export class PdfServicio {
       </html>
     `;
 
-    const bufer = await this.generarPdf(html);
+    const bufer = await this.generarPdf(html, {
+      format: 'A4',
+      landscape: false,
+      margin: { top: '10mm', right: '10mm', bottom: '10mm', left: '10mm' },
+    });
     const nombre_archivo = `Consolidado_Justificaciones_General_${(opciones.fecha_inicio || 'general').replace(/-/g, '_')}_a_${(opciones.fecha_fin || 'actual').replace(/-/g, '_')}.pdf`;
 
     return { bufer, nombre_archivo };
@@ -4694,23 +4761,24 @@ export class PdfServicio {
           <meta charset="UTF-8" />
           <title>Consolidado General de Asistencia - BUMAND</title>
           <style>
-            @page { size: A4 landscape; margin: 8mm 10mm; }
-            body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; color: #1E293B; margin: 0; padding: 0; font-size: 9px; }
-            .header-table { width: 100%; border-collapse: collapse; border-bottom: 2px solid #063A6B; padding-bottom: 6px; margin-bottom: 10px; }
-            .header-title { font-size: 15px; font-weight: 800; color: #063A6B; text-transform: uppercase; }
-            .header-subtitle { font-size: 10px; color: #5B6D77; font-weight: 600; }
-            .meta-box { background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 6px; padding: 6px 12px; margin-bottom: 10px; display: flex; justify-content: space-between; font-size: 8.5px; }
+            @page { size: A4 portrait; margin: 10mm; }
+            * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+            body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; color: #1E293B; margin: 0; padding: 0; font-size: 8px; }
+            .header-table { width: 100%; border-collapse: collapse; border-bottom: 2px solid #063A6B; padding-bottom: 5px; margin-bottom: 8px; }
+            .header-title { font-size: 13px; font-weight: 800; color: #063A6B; text-transform: uppercase; }
+            .header-subtitle { font-size: 9px; color: #5B6D77; font-weight: 600; }
+            .meta-box { background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 6px; padding: 5px 10px; margin-bottom: 8px; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px; font-size: 8px; }
             .meta-label { color: #64748B; font-weight: bold; text-transform: uppercase; }
             .meta-val { color: #063A6B; font-weight: 800; }
-            .kpi-row { width: 100%; display: table; table-layout: fixed; margin-bottom: 10px; }
-            .kpi-col { display: table-cell; padding: 0 4px; }
-            .kpi-card { border: 1px solid #CBD5E1; border-radius: 6px; padding: 6px 8px; background: #FFFFFF; text-align: center; }
-            .kpi-title { font-size: 8px; font-weight: bold; text-transform: uppercase; color: #64748B; margin-bottom: 2px; }
-            .kpi-value { font-size: 13px; font-weight: 900; color: #063A6B; }
-            .tabla-datos { width: 100%; border-collapse: collapse; font-size: 8.5px; }
-            .tabla-datos th { background-color: #063A6B; color: #FFFFFF; padding: 5px 4px; text-transform: uppercase; font-size: 8px; letter-spacing: 0.3px; border: 1px solid #063A6B; }
-            .tabla-datos td { padding: 4px; border: 1px solid #E2E8F0; vertical-align: middle; }
-            .badge { display: inline-block; padding: 2px 5px; border-radius: 4px; font-size: 7.5px; font-weight: bold; }
+            .kpi-row { width: 100%; display: table; table-layout: fixed; margin-bottom: 8px; }
+            .kpi-col { display: table-cell; padding: 0 3px; }
+            .kpi-card { border: 1px solid #CBD5E1; border-radius: 5px; padding: 5px 6px; background: #FFFFFF; text-align: center; }
+            .kpi-title { font-size: 7px; font-weight: bold; text-transform: uppercase; color: #64748B; margin-bottom: 2px; }
+            .kpi-value { font-size: 11.5px; font-weight: 900; color: #063A6B; }
+            .tabla-datos { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 7.8px; }
+            .tabla-datos th { background-color: #063A6B; color: #FFFFFF; padding: 4px 3px; text-transform: uppercase; font-size: 7px; letter-spacing: 0.2px; border: 1px solid #063A6B; word-break: break-word; }
+            .tabla-datos td { padding: 3px 3.5px; border: 1px solid #E2E8F0; vertical-align: middle; word-break: break-word; overflow-wrap: break-word; }
+            .badge { display: inline-block; padding: 1.5px 4px; border-radius: 4px; font-size: 7px; font-weight: bold; }
             .badge-alerta { background: #FEF3C7; color: #92400E; }
             .badge-exito { background: #D1FAE5; color: #065F46; }
             .firmas-row { width: 100%; display: table; table-layout: fixed; margin-top: 48px; page-break-inside: avoid; }
@@ -4774,14 +4842,14 @@ export class PdfServicio {
           <table class="tabla-datos">
             <thead>
               <tr>
-                <th style="width: 30px;">#</th>
-                <th>Becario / Carnet</th>
-                <th style="width: 75px;">Fecha</th>
-                <th style="width: 80px;">Hora Prog.</th>
-                <th style="width: 80px;">Hora GPS</th>
-                <th style="width: 55px;">Horas</th>
-                <th style="width: 65px;">Retraso</th>
-                <th style="width: 95px;">Estado</th>
+                <th style="width: 4%;">#</th>
+                <th style="width: 28%;">Becario / Carnet</th>
+                <th style="width: 11%;">Fecha</th>
+                <th style="width: 9.5%;">Hora Prog.</th>
+                <th style="width: 10.5%;">Hora GPS</th>
+                <th style="width: 10%;">Horas</th>
+                <th style="width: 10%;">Retraso</th>
+                <th style="width: 17%;">Estado</th>
               </tr>
             </thead>
             <tbody>
@@ -4814,7 +4882,11 @@ export class PdfServicio {
       </html>
     `;
 
-    const bufer = await this.generarPdf(html);
+    const bufer = await this.generarPdf(html, {
+      format: 'A4',
+      landscape: false,
+      margin: { top: '10mm', right: '10mm', bottom: '10mm', left: '10mm' },
+    });
     const nombre_archivo = `Consolidado_Asistencia_General_${(opciones.fecha_inicio || 'general').replace(/-/g, '_')}_a_${(opciones.fecha_fin || 'actual').replace(/-/g, '_')}.pdf`;
 
     return { bufer, nombre_archivo };
@@ -5104,6 +5176,7 @@ export class PdfServicio {
             table.tabla-planilla {
               width: 100%;
               border-collapse: collapse;
+              table-layout: fixed;
               margin-top: 10px;
               margin-bottom: 16px;
             }
@@ -5115,12 +5188,15 @@ export class PdfServicio {
               font-size: 11px;
               font-weight: bold;
               text-align: center;
+              word-break: break-word;
             }
             table.tabla-planilla td {
               border: 1px solid #334155;
               padding: ${incluir_firma ? '12px 10px' : '8px 10px'};
               font-size: 11px;
               vertical-align: middle;
+              word-break: break-word;
+              overflow-wrap: break-word;
             }
             .col-num {
               width: 45px;
@@ -5275,7 +5351,11 @@ export class PdfServicio {
       ...opciones,
       refrigerios,
     });
-    const bufer = await this.generarPdf(html);
+    const bufer = await this.generarPdf(html, {
+      format: 'A4',
+      landscape: false,
+      margin: { top: '15mm', right: '18mm', bottom: '15mm', left: '18mm' },
+    });
 
     const mes_limpio = this.resolverNombreMesPlanilla(opciones).replace(
       /[^a-zA-Z0-9_-]/g,
@@ -5646,6 +5726,7 @@ export class PdfServicio {
             table.tabla-planilla {
               width: 100%;
               border-collapse: collapse;
+              table-layout: fixed;
               margin-top: 6px;
               margin-bottom: 10px;
             }
@@ -5654,16 +5735,19 @@ export class PdfServicio {
               color: #0F172A;
               border: 1px solid #334155;
               padding: 5px 6px;
-              font-size: 9.5px;
+              font-size: 9px;
               font-weight: bold;
               text-align: center;
+              word-break: break-word;
             }
             table.tabla-planilla td {
               border: 1px solid #334155;
               padding: ${incluir_firma ? '4.5px 6px' : '3.5px 6px'};
               height: ${incluir_firma ? '17px' : '14px'};
-              font-size: 9.5px;
+              font-size: 9px;
               vertical-align: middle;
+              word-break: break-word;
+              overflow-wrap: break-word;
             }
             .col-num {
               width: 32px;
@@ -5944,7 +6028,11 @@ export class PdfServicio {
 
     const bufer = await this.generarPdf(
       html,
-      undefined,
+      {
+        format: 'A4',
+        landscape: false,
+        margin: { top: '10mm', right: '14mm', bottom: '10mm', left: '14mm' },
+      },
       () => generarPdfDonacionTransporteNativo(datos_nativo_transporte),
     );
 
@@ -6021,36 +6109,139 @@ export class PdfServicio {
     }
 
     // Indexar justificaciones (permisos) por referencia_id y por (becario_id + fecha_incidencia)
-    const just_por_ref = new Map<number, Justificacion>();
-    const just_por_becario_fecha = new Map<string, Justificacion>();
-    const just_usadas = new Set<number>();
+    const just_por_ref = new Map<number, Justificacion[]>();
+    const just_por_becario_fecha = new Map<string, Justificacion[]>();
+    const just_usadas = new Set<string>();
 
-    for (const j of datos.justificaciones || []) {
+    const claveUnicaJustificacion = (j: Justificacion, idx: number): string =>
+      j.id
+        ? `id:${j.id}`
+        : `alt:${j.becario_id}|${normalizarFecha(j.fecha_incidencia)}|${j.motivo || ''}|${j.estado || ''}|${idx}`;
+
+    (datos.justificaciones || []).forEach((j, idx) => {
       if (j.referencia_id) {
-        just_por_ref.set(j.referencia_id, j);
+        const lista_ref = just_por_ref.get(j.referencia_id) || [];
+        lista_ref.push(j);
+        just_por_ref.set(j.referencia_id, lista_ref);
       }
       const clave_jf = `${j.becario_id}|${normalizarFecha(j.fecha_incidencia)}`;
-      just_por_becario_fecha.set(clave_jf, j);
+      const lista_jf = just_por_becario_fecha.get(clave_jf) || [];
+      lista_jf.push(j);
+      just_por_becario_fecha.set(clave_jf, lista_jf);
+      void idx;
+    });
+
+    interface PermisoConsolidadoLideres {
+      fecha: string;
+      estado: string;
+      motivo: string;
+      aprobado: boolean;
+      rechazado: boolean;
     }
 
-    interface FilaAsistenciaLideres {
+    interface MarcacionConsolidadaLideres {
+      fecha: string;
+      hora_gps: string;
+      hubo_marcacion: boolean;
+    }
+
+    interface FilaConsolidadaBecarioLideres {
       numero: number;
       becario_id: number;
       becario_nombre: string;
       ci: string;
-      fecha: string;
-      hora_prevista: string;
-      hora_gps: string;
-      retraso_m: number;
-      permiso_estado: string;
-      permiso_motivo: string;
+      fechas: string[];
+      marcaciones: MarcacionConsolidadaLideres[];
+      sesiones_marcadas: number;
+      puntuales: number;
+      retraso_total_m: number;
+      permisos: PermisoConsolidadoLideres[];
+      multas_cantidad: number;
       multa_bs: number;
-      multa_motivo: string;
+      multas_motivos: string[];
       estado_final: string;
       clase_estado: string;
     }
 
-    const filas: FilaAsistenciaLideres[] = [];
+    const filas_por_becario = new Map<number, FilaConsolidadaBecarioLideres>();
+
+    const obtenerOCrearFilaBecario = (
+      becario_id: number,
+      becario_nombre: string,
+      ci: string,
+    ): FilaConsolidadaBecarioLideres => {
+      const existente = filas_por_becario.get(becario_id);
+      if (existente) {
+        if (
+          (!existente.ci || existente.ci === 'S/C') &&
+          ci &&
+          ci !== 'S/C'
+        ) {
+          existente.ci = ci;
+        }
+        return existente;
+      }
+      const nueva: FilaConsolidadaBecarioLideres = {
+        numero: 0,
+        becario_id,
+        becario_nombre,
+        ci: ci || 'S/C',
+        fechas: [],
+        marcaciones: [],
+        sesiones_marcadas: 0,
+        puntuales: 0,
+        retraso_total_m: 0,
+        permisos: [],
+        multas_cantidad: 0,
+        multa_bs: 0,
+        multas_motivos: [],
+        estado_final: 'Puntual Conforme',
+        clase_estado: 'badge-exito',
+      };
+      filas_por_becario.set(becario_id, nueva);
+      return nueva;
+    };
+
+    const agregarFechaUnica = (fila: FilaConsolidadaBecarioLideres, fecha: string): void => {
+      if (fecha && fecha !== '—' && !fila.fechas.includes(fecha)) {
+        fila.fechas.push(fecha);
+      }
+    };
+
+    const agregarPermisoConsolidado = (
+      fila: FilaConsolidadaBecarioLideres,
+      fecha: string,
+      estado_raw: string | null | undefined,
+      motivo_raw: string | null | undefined,
+    ): void => {
+      const estado_norm = String(estado_raw || '').toLowerCase();
+      const aprobado =
+        estado_norm === 'aprobada' ||
+        estado_norm === 'aprobado' ||
+        estado_norm === 'aprobado_administracion' ||
+        estado_norm === 'aprobada_administracion';
+      const rechazado = estado_norm === 'rechazada' || estado_norm === 'rechazado';
+      const estado_limpio = formatearEstadoLimpioPdf(estado_raw, 'PENDIENTE');
+      const motivo_limpio = String(motivo_raw || 'Permiso solicitado').trim() || 'Permiso solicitado';
+      const ya_existe = fila.permisos.some(
+        (p) =>
+          p.fecha === fecha &&
+          p.estado === estado_limpio &&
+          p.motivo.toLowerCase() === motivo_limpio.toLowerCase(),
+      );
+      if (!ya_existe) {
+        fila.permisos.push({
+          fecha,
+          estado: estado_limpio,
+          motivo: motivo_limpio,
+          aprobado,
+          rechazado,
+        });
+      }
+    };
+
+    const indices_just = new Map<Justificacion, number>();
+    (datos.justificaciones || []).forEach((j, idx) => indices_just.set(j, idx));
 
     for (const r of datos.registros || []) {
       const fecha_str =
@@ -6061,8 +6252,20 @@ export class PdfServicio {
       const ci = r.becario?.ci || 'S/C';
       const clave_bf = `${r.becario_id}|${fecha_str}`;
 
-      const permiso = just_por_ref.get(r.id) || just_por_becario_fecha.get(clave_bf);
-      if (permiso?.id) just_usadas.add(permiso.id);
+      const permisos_asoc = [
+        ...(just_por_ref.get(r.id) || []),
+        ...(just_por_becario_fecha.get(clave_bf) || []),
+      ].filter((j, idx, arr) => {
+        const clave = claveUnicaJustificacion(j, indices_just.get(j) ?? idx);
+        return (
+          arr.findIndex(
+            (x, i) => claveUnicaJustificacion(x, indices_just.get(x) ?? i) === clave,
+          ) === idx
+        );
+      });
+      for (const j of permisos_asoc) {
+        just_usadas.add(claveUnicaJustificacion(j, indices_just.get(j) ?? 0));
+      }
 
       const multas_asoc = [
         ...(multas_por_asistencia.get(r.id) || []),
@@ -6073,50 +6276,43 @@ export class PdfServicio {
       }
 
       const multa_total = multas_asoc.reduce((acc, m) => acc + (Number(m.monto_bs) || 0), 0);
-      const multa_motivo = multas_asoc.map((m) => m.motivo).filter(Boolean).join('; ');
       const retraso_m = Number(r.minutos_retraso) || 0;
-      const permiso_estado_raw = permiso?.estado ? String(permiso.estado).toLowerCase() : '';
-      const permiso_aprobado =
-        permiso_estado_raw === 'aprobada' ||
-        permiso_estado_raw === 'aprobado_administracion';
 
-      let estado_final = 'Puntual Conforme';
-      let clase_estado = 'badge-exito';
-      if (permiso_aprobado) {
-        estado_final = retraso_m > 0 ? 'Tardanza Justificada' : 'Con Permiso Aprobado';
-        clase_estado = 'badge-info';
-      } else if (multa_total > 0) {
-        estado_final = `Multa Aplicada (Bs ${formatearBs(multa_total)})`;
-        clase_estado = 'badge-error';
-      } else if (retraso_m > 0) {
-        estado_final = `Tardanza (+${retraso_m}m)`;
-        clase_estado = 'badge-alerta';
-      }
-
-      filas.push({
-        numero: filas.length + 1,
-        becario_id: r.becario_id,
-        becario_nombre: nombre,
-        ci,
+      const fila = obtenerOCrearFilaBecario(r.becario_id, nombre, ci);
+      agregarFechaUnica(fila, fecha_str);
+      fila.marcaciones.push({
         fecha: fecha_str,
-        hora_prevista: HORA_OFICIAL_LIDERES,
         hora_gps: r.hora_ingreso || '—',
-        retraso_m,
-        permiso_estado: permiso
-          ? formatearEstadoLimpioPdf(permiso.estado, 'PENDIENTE')
-          : 'SIN PERMISO',
-        permiso_motivo: permiso?.motivo || '—',
-        multa_bs: Number(multa_total.toFixed(2)),
-        multa_motivo: multa_motivo || '—',
-        estado_final,
-        clase_estado,
+        hubo_marcacion: true,
       });
+      fila.sesiones_marcadas += 1;
+      if (retraso_m === 0 && multa_total === 0) {
+        fila.puntuales += 1;
+      }
+      fila.retraso_total_m += retraso_m;
+
+      for (const j of permisos_asoc) {
+        agregarPermisoConsolidado(fila, fecha_str, j.estado, j.motivo);
+      }
+      for (const m of multas_asoc) {
+        const monto = Number(m.monto_bs) || 0;
+        if (monto > 0) {
+          fila.multas_cantidad += 1;
+          fila.multa_bs = Number((fila.multa_bs + monto).toFixed(2));
+          if (m.motivo && !fila.multas_motivos.includes(m.motivo)) {
+            fila.multas_motivos.push(m.motivo);
+          }
+        }
+      }
     }
 
-    // Incluir permisos de Escuela de Líderes sin marcación de asistencia en esa fecha
-    for (const j of datos.justificaciones || []) {
-      if (j.id && just_usadas.has(j.id)) continue;
-      const fecha_str = normalizarFecha(j.fecha_incidencia);
+    // Consolidar permisos de Escuela de Líderes sin marcación de asistencia en esa fecha en la misma fila del becario
+    (datos.justificaciones || []).forEach((j, idx) => {
+      const clave_j = claveUnicaJustificacion(j, idx);
+      if (just_usadas.has(clave_j)) return;
+      just_usadas.add(clave_j);
+
+      const fecha_str = normalizarFecha(j.fecha_incidencia) || '—';
       const nombre = j.becario?.usuario?.nombre || `Becario #${j.becario_id}`;
       const ci = j.becario?.ci || 'S/C';
       const clave_bf = `${j.becario_id}|${fecha_str}`;
@@ -6126,208 +6322,187 @@ export class PdfServicio {
       for (const m of multas_asoc) {
         if (m.id) multas_usadas.add(m.id);
       }
-      const multa_total = multas_asoc.reduce((acc, m) => acc + (Number(m.monto_bs) || 0), 0);
-      const estado_raw = String(j.estado || '').toLowerCase();
-      const aprobada = estado_raw === 'aprobada' || estado_raw === 'aprobado_administracion';
-      const rechazada = estado_raw === 'rechazada';
 
-      filas.push({
-        numero: filas.length + 1,
-        becario_id: j.becario_id,
-        becario_nombre: nombre,
-        ci,
-        fecha: fecha_str || '—',
-        hora_prevista: HORA_OFICIAL_LIDERES,
+      const fila = obtenerOCrearFilaBecario(j.becario_id, nombre, ci);
+      agregarFechaUnica(fila, fecha_str);
+      fila.marcaciones.push({
+        fecha: fecha_str,
         hora_gps: 'Sin marcación',
-        retraso_m: 0,
-        permiso_estado: formatearEstadoLimpioPdf(j.estado, 'PENDIENTE'),
-        permiso_motivo: j.motivo || 'Permiso solicitado',
-        multa_bs: Number(multa_total.toFixed(2)),
-        multa_motivo: multas_asoc.map((m) => m.motivo).filter(Boolean).join('; ') || '—',
-        estado_final: aprobada
-          ? 'Permiso Aprobado'
-          : rechazada
-            ? 'Permiso Rechazado'
-            : 'Permiso En Revisión',
-        clase_estado: aprobada ? 'badge-info' : rechazada ? 'badge-error' : 'badge-alerta',
+        hubo_marcacion: false,
       });
-    }
+      agregarPermisoConsolidado(fila, fecha_str, j.estado, j.motivo);
 
-    // Incluir multas de Escuela de Líderes sin marcación asociada (ej. inasistencia)
+      for (const m of multas_asoc) {
+        const monto = Number(m.monto_bs) || 0;
+        if (monto > 0) {
+          fila.multas_cantidad += 1;
+          fila.multa_bs = Number((fila.multa_bs + monto).toFixed(2));
+          if (m.motivo && !fila.multas_motivos.includes(m.motivo)) {
+            fila.multas_motivos.push(m.motivo);
+          }
+        }
+      }
+    });
+
+    // Consolidar multas de Escuela de Líderes sin marcación asociada (ej. inasistencia) en la misma fila del becario
     for (const m of datos.multas || []) {
       if (m.id && multas_usadas.has(m.id)) continue;
-      const fecha_str = normalizarFecha(m.fecha_aplicacion);
-      const nombre = m.becario?.usuario?.nombre || `Becario #${m.becario_id}`;
-      const ci = m.becario?.ci || 'S/C';
       const monto = Number(m.monto_bs) || 0;
       if (monto <= 0) continue;
+      const fecha_str = normalizarFecha(m.fecha_aplicacion) || '—';
+      const nombre = m.becario?.usuario?.nombre || `Becario #${m.becario_id}`;
+      const ci = m.becario?.ci || 'S/C';
 
-      filas.push({
-        numero: filas.length + 1,
-        becario_id: m.becario_id,
-        becario_nombre: nombre,
-        ci,
-        fecha: fecha_str || '—',
-        hora_prevista: HORA_OFICIAL_LIDERES,
+      const fila = obtenerOCrearFilaBecario(m.becario_id, nombre, ci);
+      agregarFechaUnica(fila, fecha_str);
+      fila.marcaciones.push({
+        fecha: fecha_str,
         hora_gps: 'Inasistencia / Sanción',
-        retraso_m: Number(m.minutos_retraso) || 0,
-        permiso_estado: 'SIN PERMISO',
-        permiso_motivo: '—',
-        multa_bs: Number(monto.toFixed(2)),
-        multa_motivo: m.motivo || 'Multa de asistencia',
-        estado_final: `Multa Aplicada (Bs ${formatearBs(monto)})`,
-        clase_estado: 'badge-error',
+        hubo_marcacion: false,
       });
+      fila.retraso_total_m += Number(m.minutos_retraso) || 0;
+      fila.multas_cantidad += 1;
+      fila.multa_bs = Number((fila.multa_bs + monto).toFixed(2));
+      const motivo_multa = m.motivo || 'Multa de asistencia';
+      if (!fila.multas_motivos.includes(motivo_multa)) {
+        fila.multas_motivos.push(motivo_multa);
+      }
     }
 
-    filas.sort((a, b) => a.fecha.localeCompare(b.fecha) || a.becario_nombre.localeCompare(b.becario_nombre, 'es'));
-    filas.forEach((f, idx) => {
+    const filas_consolidadas = Array.from(filas_por_becario.values())
+      .map((fila) => {
+        fila.fechas.sort((a, b) => a.localeCompare(b));
+        fila.marcaciones.sort((a, b) => a.fecha.localeCompare(b.fecha));
+        fila.permisos.sort((a, b) => a.fecha.localeCompare(b.fecha));
+
+        const tiene_permiso_aprobado = fila.permisos.some((p) => p.aprobado);
+        const tiene_permiso_rechazado = fila.permisos.some((p) => p.rechazado);
+        const tiene_permiso = fila.permisos.length > 0;
+
+        if (fila.multa_bs > 0) {
+          fila.estado_final = `Multa Aplicada (Bs ${formatearBs(fila.multa_bs)})`;
+          fila.clase_estado = 'badge-error';
+        } else if (tiene_permiso_rechazado && !tiene_permiso_aprobado) {
+          fila.estado_final = 'Permiso Rechazado';
+          fila.clase_estado = 'badge-error';
+        } else if (tiene_permiso_aprobado) {
+          if (fila.retraso_total_m > 0) {
+            fila.estado_final = 'Tardanza Justificada';
+          } else if (fila.sesiones_marcadas > 0) {
+            fila.estado_final = 'Con Permiso Aprobado';
+          } else {
+            fila.estado_final = 'Permiso Aprobado';
+          }
+          fila.clase_estado = 'badge-info';
+        } else if (tiene_permiso) {
+          fila.estado_final = 'Permiso En Revisión';
+          fila.clase_estado = 'badge-alerta';
+        } else if (fila.retraso_total_m > 0) {
+          fila.estado_final = `Tardanza (+${fila.retraso_total_m}m)`;
+          fila.clase_estado = 'badge-alerta';
+        } else {
+          fila.estado_final = 'Puntual Conforme';
+          fila.clase_estado = 'badge-exito';
+        }
+
+        return fila;
+      })
+      .sort((a, b) =>
+        a.becario_nombre.localeCompare(b.becario_nombre, 'es', {
+          sensitivity: 'base',
+        }),
+      );
+
+    filas_consolidadas.forEach((f, idx) => {
       f.numero = idx + 1;
     });
 
-    // Construir nómina consolidada de TODOS los becarios (incluyendo quienes tienen 0 marcaciones)
-    interface ResumenBecarioLideres {
-      becario_id: number;
-      nombres: string;
-      apellidos: string;
-      nombre_completo: string;
-      ci: string;
-      sesiones: number;
-      puntuales: number;
-      tardanzas: number;
-      permisos_total: number;
-      permisos_aprobados: number;
-      detalle_permisos: string[];
-      multas_cantidad: number;
-      multas_bs: number;
-      detalle_multas: string[];
-    }
-
-    const mapa_resumen = new Map<number, ResumenBecarioLideres>();
-
-    const registrarBecarioEnMapa = (
-      id: number,
-      nombre_completo: string,
-      ci: string,
-    ): ResumenBecarioLideres => {
-      const existente = mapa_resumen.get(id);
-      if (existente) return existente;
-      const partes = this.separarNombresYApellidos(nombre_completo);
-      const nuevo: ResumenBecarioLideres = {
-        becario_id: id,
-        nombres: partes.nombres,
-        apellidos: partes.apellidos,
-        nombre_completo,
-        ci: ci || 'S/C',
-        sesiones: 0,
-        puntuales: 0,
-        tardanzas: 0,
-        permisos_total: 0,
-        permisos_aprobados: 0,
-        detalle_permisos: [],
-        multas_cantidad: 0,
-        multas_bs: 0,
-        detalle_multas: [],
-      };
-      mapa_resumen.set(id, nuevo);
-      return nuevo;
-    };
-
+    const ids_nomina = new Set<number>();
     for (const b of datos.becarios || []) {
-      const nombre = b.usuario?.nombre?.trim() || (b as any).nombre?.trim();
+      const nombre = b.usuario?.nombre?.trim() || (b as { nombre?: string }).nombre?.trim();
       if (!nombre) continue;
-      registrarBecarioEnMapa(b.id, nombre, b.ci || 'S/C');
+      ids_nomina.add(b.id);
+    }
+    for (const f of filas_consolidadas) {
+      ids_nomina.add(f.becario_id);
     }
 
-    for (const f of filas) {
-      const actual = registrarBecarioEnMapa(f.becario_id, f.becario_nombre, f.ci);
-      const hubo_marcacion =
-        f.hora_gps !== 'Sin marcación' && f.hora_gps !== 'Inasistencia / Sanción';
-      if (hubo_marcacion) {
-        actual.sesiones += 1;
-        if (f.retraso_m === 0 && f.multa_bs === 0) {
-          actual.puntuales += 1;
-        }
-      }
-      if (f.retraso_m > 0) actual.tardanzas += 1;
-      if (f.permiso_estado !== 'SIN PERMISO') {
-        actual.permisos_total += 1;
-        if (
-          f.permiso_estado === 'APROBADO' ||
-          f.permiso_estado === 'APROBADA' ||
-          f.permiso_estado === 'APROBADO_ADMINISTRACION'
-        ) {
-          actual.permisos_aprobados += 1;
-        }
-        actual.detalle_permisos.push(`${f.fecha}: ${f.permiso_estado} (${f.permiso_motivo})`);
-      }
-      if (f.multa_bs > 0) {
-        actual.multas_cantidad += 1;
-        actual.multas_bs = Number((actual.multas_bs + f.multa_bs).toFixed(2));
-        actual.detalle_multas.push(`${f.fecha}: Bs ${formatearBs(f.multa_bs)}`);
-      }
-    }
-
-    const resumen_becarios = Array.from(mapa_resumen.values()).sort(
-      (a, b) =>
-        a.apellidos.localeCompare(b.apellidos, 'es', { sensitivity: 'base' }) ||
-        a.nombres.localeCompare(b.nombres, 'es', { sensitivity: 'base' }),
-    );
-
-    const total_becarios = resumen_becarios.length;
-    const total_sesiones = resumen_becarios.reduce((acc, r) => acc + r.sesiones, 0);
-    const total_puntuales = resumen_becarios.reduce((acc, r) => acc + r.puntuales, 0);
+    const total_becarios = ids_nomina.size;
+    const total_sesiones = filas_consolidadas.reduce((acc, r) => acc + r.sesiones_marcadas, 0);
+    const total_puntuales = filas_consolidadas.reduce((acc, r) => acc + r.puntuales, 0);
     const pct_puntualidad =
       total_sesiones > 0 ? Math.round((total_puntuales / total_sesiones) * 100) : 100;
-    const total_permisos = resumen_becarios.reduce((acc, r) => acc + r.permisos_total, 0);
-    const total_permisos_aprobados = resumen_becarios.reduce(
-      (acc, r) => acc + r.permisos_aprobados,
+    const total_permisos = filas_consolidadas.reduce((acc, r) => acc + r.permisos.length, 0);
+    const total_permisos_aprobados = filas_consolidadas.reduce(
+      (acc, r) => acc + r.permisos.filter((p) => p.aprobado).length,
       0,
     );
     const total_multas_bs = Number(
-      resumen_becarios.reduce((acc, r) => acc + r.multas_bs, 0).toFixed(2),
+      filas_consolidadas.reduce((acc, r) => acc + r.multa_bs, 0).toFixed(2),
     );
-    const total_multas_cant = resumen_becarios.reduce(
+    const total_multas_cant = filas_consolidadas.reduce(
       (acc, r) => acc + r.multas_cantidad,
       0,
     );
 
-    const filas_detalle_mostrar = filas;
-
     const filas_detalle_html =
-      filas_detalle_mostrar.length === 0
+      filas_consolidadas.length === 0
         ? `<tr><td colspan="9" style="text-align: center; padding: 12px; color: #64748B;">No existen marcaciones individuales, permisos ni multas de Escuela de Líderes registrados en el rango (${escapar(rango_texto)}).</td></tr>`
-        : filas_detalle_mostrar
-            .map(
-              (f, idx_det) => `
-          <tr style="background-color: ${f.multa_bs > 0 ? '#FEF2F2' : f.permiso_estado !== 'SIN PERMISO' ? '#EFF6FF' : f.retraso_m > 0 ? '#FFFBEB' : '#FFFFFF'};">
+        : filas_consolidadas
+            .map((f, idx_det) => {
+              const fechas_html =
+                f.fechas.length > 0
+                  ? f.fechas.map((fe) => escapar(fe)).join('<br/>')
+                  : '—';
+
+              const marcaciones_html =
+                f.marcaciones.length <= 1
+                  ? `<strong>${escapar(f.marcaciones[0]?.hora_gps || '—')}</strong>`
+                  : f.marcaciones
+                      .map((m) =>
+                        m.hubo_marcacion
+                          ? `<strong>${escapar(m.hora_gps)}</strong>`
+                          : `<span style="color:#64748B;font-size:6.8px;">${escapar(m.hora_gps)}</span>`,
+                      )
+                      .join('<br/>');
+
+              const permisos_html =
+                f.permisos.length === 0
+                  ? `<span style="color: #94A3B8; font-size: 7px;">Sin permiso</span>`
+                  : f.permisos.length === 1
+                    ? `<span class="badge ${f.permisos[0].rechazado ? 'badge-error' : f.permisos[0].aprobado ? 'badge-info' : 'badge-alerta'}">${escapar(f.permisos[0].estado)}</span><br/><small style="color: #334155;">${escapar(f.permisos[0].motivo)}</small>`
+                    : f.permisos
+                        .map(
+                          (p) =>
+                            `<div style="margin-bottom:2px;"><span class="badge ${p.rechazado ? 'badge-error' : p.aprobado ? 'badge-info' : 'badge-alerta'}">${escapar(p.estado)}</span> <small style="color:#475569;font-family:monospace;">(${escapar(p.fecha)})</small> <small style="color: #334155;">${escapar(p.motivo)}</small></div>`,
+                        )
+                        .join('');
+
+              const multa_motivo_texto = f.multas_motivos.join('; ');
+
+              return `
+          <tr style="background-color: ${f.multa_bs > 0 ? '#FEF2F2' : f.permisos.length > 0 ? '#EFF6FF' : f.retraso_total_m > 0 ? '#FFFBEB' : '#FFFFFF'};">
             <td style="text-align: center; font-weight: bold; font-family: monospace;">${idx_det + 1}</td>
             <td>
               <strong>${escapar(f.becario_nombre)}</strong><br/>
               <small style="color: #64748B; font-family: monospace;">CI: ${escapar(f.ci)}</small>
             </td>
-            <td style="text-align: center; font-family: monospace;">${escapar(f.fecha)}</td>
+            <td style="text-align: center; font-family: monospace;">${fechas_html}</td>
             <td style="text-align: center; font-family: monospace; color: #035683; font-weight: bold;">${HORA_OFICIAL_LIDERES}</td>
-            <td style="text-align: center; font-family: monospace;"><strong>${escapar(f.hora_gps)}</strong></td>
-            <td style="text-align: center; font-family: monospace; font-weight: bold; color: ${f.retraso_m > 0 ? '#B45309' : '#059669'};">
-              ${f.retraso_m > 0 ? `+${f.retraso_m} min` : '0 min'}
+            <td style="text-align: center; font-family: monospace;">${marcaciones_html}</td>
+            <td style="text-align: center; font-family: monospace; font-weight: bold; color: ${f.retraso_total_m > 0 ? '#B45309' : '#059669'};">
+              ${f.retraso_total_m > 0 ? `+${f.retraso_total_m} min` : '0 min'}
             </td>
-            <td>
-              ${
-                f.permiso_estado !== 'SIN PERMISO'
-                  ? `<span class="badge badge-info">${escapar(f.permiso_estado)}</span><br/><small style="color: #334155;">${escapar(f.permiso_motivo)}</small>`
-                  : `<span style="color: #94A3B8; font-size: 7.5px;">Sin permiso</span>`
-              }
-            </td>
+            <td>${permisos_html}</td>
             <td style="text-align: right; font-family: monospace; font-weight: bold; color: ${f.multa_bs > 0 ? '#DC2626' : '#64748B'};">
               ${f.multa_bs > 0 ? `Bs ${formatearBs(f.multa_bs)}` : 'Bs 0,00'}
-              ${f.multa_bs > 0 && f.multa_motivo !== '—' ? `<br/><small style="font-family: Helvetica, Arial, sans-serif; font-weight: normal; color: #7F1D1D;">${escapar(f.multa_motivo)}</small>` : ''}
+              ${f.multa_bs > 0 && multa_motivo_texto ? `<br/><small style="font-family: Helvetica, Arial, sans-serif; font-weight: normal; color: #7F1D1D;">${escapar(multa_motivo_texto)}</small>` : ''}
             </td>
             <td style="text-align: center;">
               <span class="badge ${f.clase_estado}">${escapar(f.estado_final)}</span>
             </td>
-          </tr>`,
-            )
+          </tr>`;
+            })
             .join('');
 
     return `
@@ -6337,34 +6512,35 @@ export class PdfServicio {
           <meta charset="UTF-8" />
           <title>Asistencia de Escuela de Líderes (Enlazado con Multas y Permisos) - BUMAND</title>
           <style>
-            @page { size: A4 landscape; margin: 8mm 10mm; }
-            body { font-family: Helvetica, Arial, sans-serif; color: #1E293B; margin: 0; padding: 0; font-size: 8.5px; }
-            .header-table { width: 100%; border-collapse: collapse; border-bottom: 2px solid #035683; padding-bottom: 6px; margin-bottom: 8px; }
-            .header-title { font-size: 14px; font-weight: 800; color: #035683; text-transform: uppercase; }
-            .header-subtitle { font-size: 9.5px; color: #475569; font-weight: 600; }
-            .meta-box { background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 6px; padding: 6px 12px; margin-bottom: 8px; display: flex; justify-content: space-between; font-size: 8.5px; }
+            @page { size: A4 portrait; margin: 10mm; }
+            * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+            body { font-family: Helvetica, Arial, sans-serif; color: #1E293B; margin: 0; padding: 0; font-size: 7.8px; line-height: 1.2; }
+            .header-table { width: 100%; border-collapse: collapse; border-bottom: 2px solid #035683; padding-bottom: 4px; margin-bottom: 6px; }
+            .header-title { font-size: 11.5px; font-weight: 800; color: #035683; text-transform: uppercase; }
+            .header-subtitle { font-size: 8px; color: #475569; font-weight: 600; }
+            .meta-box { background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 5px; padding: 4px 8px; margin-bottom: 6px; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px; font-size: 7.6px; }
             .meta-label { color: #64748B; font-weight: bold; text-transform: uppercase; }
             .meta-val { color: #035683; font-weight: 800; }
-            .kpi-row { width: 100%; display: table; table-layout: fixed; margin-bottom: 10px; }
-            .kpi-col { display: table-cell; padding: 0 3px; }
-            .kpi-card { border: 1px solid #CBD5E1; border-radius: 6px; padding: 6px 8px; background: #FFFFFF; text-align: center; }
-            .kpi-title { font-size: 7px; font-weight: bold; text-transform: uppercase; color: #64748B; margin-bottom: 2px; }
-            .kpi-value { font-size: 12px; font-weight: 900; color: #035683; }
-            .sec-titulo { font-size: 9.5px; font-weight: 800; color: #035683; text-transform: uppercase; margin: 10px 0 5px 0; border-bottom: 1px solid #CBD5E1; padding-bottom: 3px; }
-            .tabla-datos { width: 100%; border-collapse: collapse; font-size: 7.8px; }
+            .kpi-row { width: 100%; display: table; table-layout: fixed; margin-bottom: 6px; }
+            .kpi-col { display: table-cell; padding: 0 2px; }
+            .kpi-card { border: 1px solid #CBD5E1; border-radius: 5px; padding: 4px 5px; background: #FFFFFF; text-align: center; }
+            .kpi-title { font-size: 6.4px; font-weight: bold; text-transform: uppercase; color: #64748B; margin-bottom: 1px; }
+            .kpi-value { font-size: 10px; font-weight: 900; color: #035683; }
+            .sec-titulo { font-size: 8.4px; font-weight: 800; color: #035683; text-transform: uppercase; margin: 6px 0 4px 0; border-bottom: 1px solid #CBD5E1; padding-bottom: 2px; }
+            .tabla-datos { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 7.4px; }
             .tabla-datos tfoot { display: table-row-group; }
-            .tabla-datos th { background-color: #035683; color: #FFFFFF; padding: 4px; text-transform: uppercase; font-size: 7.2px; border: 1px solid #035683; }
-            .tabla-datos td { padding: 3.5px 4px; border: 1px solid #CBD5E1; vertical-align: middle; }
-            .badge { display: inline-block; padding: 2px 5px; border-radius: 4px; font-size: 6.8px; font-weight: bold; }
+            .tabla-datos th { background-color: #035683; color: #FFFFFF; padding: 3.5px 2.5px; text-transform: uppercase; font-size: 6.6px; border: 1px solid #035683; word-break: break-word; }
+            .tabla-datos td { padding: 2.5px 3px; border: 1px solid #CBD5E1; vertical-align: middle; word-break: break-word; overflow-wrap: break-word; }
+            .badge { display: inline-block; padding: 1.5px 4px; border-radius: 3px; font-size: 6.4px; font-weight: bold; }
             .badge-exito { background: #D1FAE5; color: #065F46; }
             .badge-alerta { background: #FEF3C7; color: #92400E; }
             .badge-error { background: #FEE2E2; color: #991B1B; }
             .badge-info { background: #DBEAFE; color: #1E40AF; }
             .badge-neutro { background: #F1F5F9; color: #475569; }
-            .firmas-row { width: 100%; display: table; table-layout: fixed; margin-top: 48px; page-break-inside: avoid; }
+            .firmas-row { width: 100%; display: table; table-layout: fixed; margin-top: 32px; page-break-inside: avoid; }
             .firma-col { display: table-cell; text-align: center; padding: 0 15px; }
-            .firma-linea { border-top: 1px solid #475569; padding-top: 4px; font-weight: bold; font-size: 8px; color: #1E293B; }
-            .footer-nota { font-size: 7.5px; color: #94A3B8; text-align: right; margin-top: 10px; border-top: 1px solid #E2E8F0; padding-top: 4px; }
+            .firma-linea { border-top: 1px solid #475569; padding-top: 4px; font-weight: bold; font-size: 7.8px; color: #1E293B; }
+            .footer-nota { font-size: 7px; color: #94A3B8; text-align: right; margin-top: 6px; border-top: 1px solid #E2E8F0; padding-top: 3px; }
           </style>
         </head>
         <body>
@@ -6374,8 +6550,8 @@ export class PdfServicio {
                 <div class="header-title">ASISTENCIA DE ESCUELA DE LÍDERES · ENLAZADO CON MULTAS Y PERMISOS</div>
                 <div class="header-subtitle">Diaconía FRIF-IFD · Programa BUMAND · Control de Asistencia, Permisos y Multas (Hora Oficial de Entrada: 14:30)</div>
               </td>
-              <td style="text-align: right;">
-                <span style="background: #035683; color: #FFB600; font-size: 8.5px; font-weight: bold; padding: 4px 8px; border-radius: 4px; font-family: monospace;">
+              <td style="text-align: right; white-space: nowrap;">
+                <span style="background: #035683; color: #FFB600; font-size: 7.5px; font-weight: bold; padding: 3px 6px; border-radius: 4px; font-family: monospace;">
                   ESCUELA DE LÍDERES · 14:30
                 </span>
               </td>
@@ -6430,15 +6606,15 @@ export class PdfServicio {
           <table class="tabla-datos">
             <thead>
               <tr>
-                <th style="width: 24px;">#</th>
-                <th>Becario / C.I.</th>
-                <th style="width: 64px;">Fecha</th>
-                <th style="width: 50px;">Prog.</th>
-                <th style="width: 68px;">Ingreso GPS</th>
-                <th style="width: 52px;">Retraso</th>
-                <th style="width: 155px;">Permiso / Justificación</th>
-                <th style="width: 110px; text-align: right;">Multa (Bs)</th>
-                <th style="width: 105px;">Estado Final</th>
+                <th style="width: 3.5%;">#</th>
+                <th style="width: 21.5%;">Becario / C.I.</th>
+                <th style="width: 10.5%;">Fecha</th>
+                <th style="width: 6%;">Prog.</th>
+                <th style="width: 10.5%;">Ingreso GPS</th>
+                <th style="width: 7.5%;">Retraso</th>
+                <th style="width: 18.5%;">Permiso / Justificación</th>
+                <th style="width: 10%; text-align: right;">Multa (Bs)</th>
+                <th style="width: 12%;">Estado Final</th>
               </tr>
             </thead>
             <tbody>
@@ -6449,11 +6625,11 @@ export class PdfServicio {
           <div class="firmas-row">
             <div class="firma-col">
               <div class="firma-linea">Pamela Sanchez Cachi</div>
-              <div style="font-size: 7.5px; color: #64748B;">Encargado de Responsabilidad Social Diaconal</div>
+              <div style="font-size: 7px; color: #64748B;">Encargado de Responsabilidad Social Diaconal</div>
             </div>
             <div class="firma-col">
               <div class="firma-linea">Samuel Martín Durán Baspineiro</div>
-              <div style="font-size: 7.5px; color: #64748B;">Subgerente Nacional de Sostenibilidad y Responsabilidad Diaconal</div>
+              <div style="font-size: 7px; color: #64748B;">Subgerente Nacional de Sostenibilidad y Responsabilidad Diaconal</div>
             </div>
           </div>
 
@@ -6575,7 +6751,11 @@ export class PdfServicio {
       justificaciones,
     });
 
-    const bufer = await this.generarPdf(html);
+    const bufer = await this.generarPdf(html, {
+      format: 'A4',
+      landscape: false,
+      margin: { top: '10mm', right: '10mm', bottom: '10mm', left: '10mm' },
+    });
     const sufijo = `${(opciones.fecha_inicio || 'general').replace(/-/g, '_')}_a_${(opciones.fecha_fin || 'actual').replace(/-/g, '_')}`;
     const nombre_archivo = `Asistencia_Escuela_Lideres_Multas_Permisos_${sufijo}.pdf`;
 

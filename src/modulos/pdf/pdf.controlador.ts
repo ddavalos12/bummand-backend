@@ -117,7 +117,7 @@ export class PdfControlador {
   @Get('evaluacion-semestral')
   @ApiOperation({
     summary: 'Generar y descargar informe consolidado de evaluación semestral en PDF',
-    description: 'Genera el PDF oficial en formato apaisado (landscape) con las 14 columnas, observaciones cualitativas, rangos de aprobación y trazabilidad de conformidad en sistema.',
+    description: 'Genera el PDF oficial en formato vertical A4 (portrait) con las 14 columnas, observaciones cualitativas, rangos de aprobación y trazabilidad de conformidad en sistema.',
   })
   @ApiQuery({ name: 'periodo', required: false, description: 'Periodo o gestión (ej. II-2025)' })
   @ApiQuery({ name: 'fecha_inicio', required: false, description: 'Fecha de inicio para auditoría (YYYY-MM-DD)' })
