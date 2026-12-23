@@ -6537,9 +6537,9 @@ export class PdfServicio {
             .badge-error { background: #FEE2E2; color: #991B1B; }
             .badge-info { background: #DBEAFE; color: #1E40AF; }
             .badge-neutro { background: #F1F5F9; color: #475569; }
-            .firmas-row { width: 100%; display: table; table-layout: fixed; margin-top: 32px; page-break-inside: avoid; }
-            .firma-col { display: table-cell; text-align: center; padding: 0 15px; }
-            .firma-linea { border-top: 1px solid #475569; padding-top: 4px; font-weight: bold; font-size: 7.8px; color: #1E293B; }
+            .firmas-row { width: 100%; display: flex; justify-content: center; margin-top: 56px; page-break-inside: avoid; }
+            .firma-col { width: 220px; text-align: center; }
+            .firma-linea { border-top: 1px solid #475569; padding-top: 5px; font-weight: bold; font-size: 8.2px; color: #1E293B; }
             .footer-nota { font-size: 7px; color: #94A3B8; text-align: right; margin-top: 6px; border-top: 1px solid #E2E8F0; padding-top: 3px; }
           </style>
         </head>
@@ -6624,12 +6624,7 @@ export class PdfServicio {
 
           <div class="firmas-row">
             <div class="firma-col">
-              <div class="firma-linea">Pamela Sanchez Cachi</div>
-              <div style="font-size: 7px; color: #64748B;">Encargado de Responsabilidad Social Diaconal</div>
-            </div>
-            <div class="firma-col">
-              <div class="firma-linea">Samuel Martín Durán Baspineiro</div>
-              <div style="font-size: 7px; color: #64748B;">Subgerente Nacional de Sostenibilidad y Responsabilidad Diaconal</div>
+              <div class="firma-linea">Tesorero Bumand</div>
             </div>
           </div>
 

@@ -794,6 +794,12 @@ describe('PdfServicio - Planillas Oficiales de Donación (Refrigerio y Transport
       expect(html).toContain('>APROBADO<');
       expect(html).not.toContain('APROBADO_ADMINISTRACION');
       expect(html).toContain('Bs 20,00');
+      expect(html).toContain('Tesorero Bumand');
+      expect(html).not.toContain('Pamela Sanchez Cachi');
+      expect(html).not.toContain('Encargado de Responsabilidad Social Diaconal');
+      expect(html).not.toContain('Samuel Martín Durán Baspineiro');
+      expect(html).not.toContain('Subgerente Nacional de Sostenibilidad y Responsabilidad Diaconal');
+      expect(html.match(/class="firma-linea"/g) || []).toHaveLength(1);
     });
   });
 
