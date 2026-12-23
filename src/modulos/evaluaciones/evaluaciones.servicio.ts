@@ -69,7 +69,7 @@ import {
 import { ConfiguracionInstitucional } from '../becarios/entidades/configuracion-institucional.entidad';
 import { BibliaServicio } from '../biblia/biblia.servicio';
 import { Becario } from '../becarios/entidades/becario.entidad';
-import { Usuario, Rol } from '../usuarios/entidades/usuario.entidad';
+import { Usuario, Rol, EstadoUsuario } from '../usuarios/entidades/usuario.entidad';
 import { NotificacionesServicio } from '../notificaciones/notificaciones.servicio';
 import { TiempoRealGateway } from '../tiempo-real/tiempo-real.gateway';
 import { AlmacenamientoServicio } from '../almacenamiento/almacenamiento.servicio';
@@ -5748,27 +5748,212 @@ export class EvaluacionesServicio {
     };
   }
 
+  async obtenerEntregasPorTareaEscuelaLideres(
+    tarea_numero: number,
+    usuario: Usuario,
+    periodo_id?: number,
+  ) {
+    let periodo_activo_id = periodo_id;
+    if (!periodo_activo_id) {
+      const periodo_activo = await this.obtenerPeriodoAbiertoVigente();
+      if (periodo_activo) periodo_activo_id = periodo_activo.id;
+    }
+    if (!periodo_activo_id) periodo_activo_id = 2;
+
+    const catalogo_dinamico = await this.obtenerCatalogoTareasEscuelaLideres();
+    const tarea_catalogo = catalogo_dinamico.find((t) => Number(t.numero) === Number(tarea_numero)) || {
+      numero: tarea_numero,
+      codigo: `CETI-${String(tarea_numero).padStart(2, '0')}`,
+      titulo: `Tarea #${tarea_numero}`,
+      modulo: 'Módulo Formativo Escuela de Líderes',
+      descripcion: '',
+      fecha_limite: '2026-12-15',
+      ponderacion: 8.33,
+    };
+
+    let becarios: Becario[] = this.becario_repo
+      ? await this.becario_repo.find({
+          relations: { usuario: true },
+          order: { id: 'ASC' },
+        })
+      : [];
+
+    becarios = becarios.filter(
+      (b) => !b.usuario || b.usuario.estado !== EstadoUsuario.INACTIVO,
+    );
+
+    if (esRolMentor(usuario?.rol) && this.becario_repo) {
+      const designados = await obtenerBecariosDesignadosMentor(
+        this.becario_repo,
+        usuario,
+        usuario.id,
+        this.usuario_repo,
+      );
+      if (designados.length > 0) {
+        const ids_designados = new Set(designados.map((d) => d.id));
+        becarios = becarios.filter((b) => ids_designados.has(b.id));
+      } else {
+        becarios = becarios.filter((b) => b.supervisor_id === usuario.id);
+      }
+    }
+
+    const entregas_bd = this.entrega_tarea_repo
+      ? await this.entrega_tarea_repo.find({
+          where: { periodo_id: periodo_activo_id, tarea_numero },
+        })
+      : [];
+
+    const mapa_entregas = new Map<number, EntregaTareaLideres>();
+    for (const entrega of entregas_bd) {
+      mapa_entregas.set(entrega.becario_id, entrega);
+    }
+
+    let pendientes = 0;
+    let entregadas = 0;
+    let revisadas = 0;
+    let observadas = 0;
+    let con_evidencia = 0;
+
+    const entregas = becarios.map((b) => {
+      const entrega = mapa_entregas.get(b.id);
+      const nombre_completo = b.nombre || b.usuario?.nombre || `Becario #${b.id}`;
+      const ci = b.ci || '';
+      const carrera = b.carrera || 'BUMAND';
+
+      if (!entrega) {
+        pendientes++;
+        return {
+          becario_id: b.id,
+          nombre_completo,
+          ci,
+          carrera,
+          entrega_id: null,
+          estado: EstadoEntregaTarea.PENDIENTE,
+          archivo_evidencia_url: null,
+          archivo_url: null,
+          nombre_archivo: null,
+          archivo_nombre: null,
+          tamano_archivo: null,
+          archivo_tamano: null,
+          comentario_becario: null,
+          puntaje_obtenido: null,
+          calificacion_100: null,
+          comentario_revisor: null,
+          fecha_entrega: null,
+          fecha_revision: null,
+        };
+      }
+
+      if (entrega.estado === EstadoEntregaTarea.REVISADO) revisadas++;
+      else if (entrega.estado === EstadoEntregaTarea.ENTREGADO) entregadas++;
+      else if (entrega.estado === EstadoEntregaTarea.OBSERVADO) observadas++;
+      else pendientes++;
+
+      if (entrega.archivo_evidencia_url) con_evidencia++;
+
+      const ponderacion_base = Number(
+        entrega.ponderacion_maxima || tarea_catalogo.ponderacion || 8.33,
+      );
+      const pts_obt =
+        entrega.puntaje_obtenido !== null && entrega.puntaje_obtenido !== undefined
+          ? Number(entrega.puntaje_obtenido)
+          : null;
+      const calif_100 =
+        pts_obt !== null && ponderacion_base > 0
+          ? pts_obt <= ponderacion_base + 0.5
+            ? Math.min(100, Math.round((pts_obt / ponderacion_base) * 100))
+            : Math.min(100, Math.round(pts_obt))
+          : null;
+
+      return {
+        becario_id: b.id,
+        nombre_completo,
+        ci,
+        carrera,
+        entrega_id: entrega.id,
+        estado: entrega.estado,
+        archivo_evidencia_url: entrega.archivo_evidencia_url,
+        archivo_url: entrega.archivo_evidencia_url,
+        nombre_archivo: entrega.nombre_archivo,
+        archivo_nombre: entrega.nombre_archivo,
+        tamano_archivo: entrega.tamano_archivo,
+        archivo_tamano: entrega.tamano_archivo,
+        comentario_becario: entrega.comentario_becario,
+        puntaje_obtenido: pts_obt,
+        calificacion_100: calif_100,
+        comentario_revisor: entrega.comentario_revisor,
+        fecha_entrega: entrega.fecha_entrega,
+        fecha_revision: entrega.fecha_revision,
+      };
+    });
+
+    return {
+      tarea: {
+        numero: Number(tarea_catalogo.numero),
+        codigo: tarea_catalogo.codigo,
+        titulo: tarea_catalogo.titulo,
+        modulo: tarea_catalogo.modulo,
+        fecha_limite: tarea_catalogo.fecha_limite,
+        ponderacion: Number(tarea_catalogo.ponderacion || 8.33),
+      },
+      periodo_id: periodo_activo_id,
+      resumen: {
+        total_becarios: becarios.length,
+        pendientes,
+        entregadas,
+        revisadas,
+        observadas,
+        con_evidencia,
+      },
+      entregas,
+    };
+  }
+
   async entregarTareaEscuelaLideres(dto: EntregarTareaLideresDto, usuario: Usuario): Promise<EntregaTareaLideres> {
     if (!this.entrega_tarea_repo) {
       throw new BadRequestException('Repositorio de entregas de Escuela de Líderes no disponible');
     }
 
-    let becario_id = dto.becario_id;
+    let becario_id: number | undefined = dto.becario_id;
     if (usuario?.rol === Rol.BECARIO) {
-      if (this.becario_repo) {
-        const becario = await this.becario_repo.findOne({
-          where: [{ usuario_id: usuario.id }, { id: usuario.id }],
+      if (this.becario_repo?.findOne) {
+        let becario = await this.becario_repo.findOne({
+          where: { usuario_id: usuario.id },
         });
+        if (!becario) {
+          becario = await this.becario_repo.findOne({
+            where: { id: usuario.id },
+          });
+        }
         if (becario) becario_id = becario.id;
       }
       if (!becario_id) becario_id = usuario.id;
-    } else if (becario_id && this.becario_repo) {
-      const becario = await this.becario_repo.findOne({
-        where: [{ id: becario_id }, { usuario_id: becario_id }],
-      });
-      if (becario) becario_id = becario.id;
-    } else if (!becario_id) {
-      becario_id = 1;
+    } else {
+      const becario_id_solicitado = Number(dto.becario_id);
+      if (!Number.isFinite(becario_id_solicitado) || becario_id_solicitado <= 0) {
+        throw new BadRequestException(
+          'Se requiere especificar un becario_id válido para registrar la entrega.',
+        );
+      }
+
+      if (this.becario_repo?.findOne) {
+        let becario = await this.becario_repo.findOne({
+          where: { id: becario_id_solicitado },
+        });
+        if (!becario) {
+          becario = await this.becario_repo.findOne({
+            where: { usuario_id: becario_id_solicitado },
+          });
+        }
+        if (!becario) {
+          throw new NotFoundException(
+            `No se encontró el becario con ID ${becario_id_solicitado}.`,
+          );
+        }
+        becario_id = becario.id;
+      } else {
+        becario_id = becario_id_solicitado;
+      }
     }
 
     let periodo_id = dto.periodo_id;
@@ -5818,11 +6003,15 @@ export class EvaluacionesServicio {
         fecha_entrega: new Date(),
       });
     } else {
+      entrega.tarea_codigo = entrega.tarea_codigo || catalogo_item.codigo;
+      entrega.titulo_tarea = entrega.titulo_tarea || catalogo_item.titulo;
       entrega.archivo_evidencia_url = archivo_url_final;
       entrega.nombre_archivo = nombre_archivo_final;
       if (dto.tamano_archivo) entrega.tamano_archivo = dto.tamano_archivo;
       if (comentario_final) entrega.comentario_becario = comentario_final;
-      entrega.estado = EstadoEntregaTarea.ENTREGADO;
+      if (usuario?.rol === Rol.BECARIO || entrega.estado !== EstadoEntregaTarea.REVISADO) {
+        entrega.estado = EstadoEntregaTarea.ENTREGADO;
+      }
       entrega.fecha_entrega = new Date();
     }
 

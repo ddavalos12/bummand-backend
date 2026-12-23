@@ -867,6 +867,131 @@ describe('EvaluacionesServicio', () => {
       expect(tarea_4!.lectura_pdf_url).toBe('/uploads/escuela-lideres/lectura-04.pdf');
       expect(tarea_4!.enlace_lectura).toBe('https://ejemplo.org/video-04');
     });
+
+    it('debe permitir que un ADMINISTRADOR suba evidencia para un becario_id específico sin usar usuario.id', async () => {
+      const admin_user: Usuario = {
+        id: 1,
+        nombre: 'Coordinador Admin',
+        rol: Rol.ADMINISTRADOR,
+      } as any;
+
+      becario_repo.findOne.mockImplementation(async (opts: any) => {
+        if (opts?.where?.id === 14) {
+          return { id: 14, usuario_id: 50, nombre: 'María Fernández' };
+        }
+        return null;
+      });
+      periodo_repo.findOne.mockResolvedValue({ id: 2, estado: EstadoPeriodo.ABIERTO });
+      entrega_tarea_repo.findOne.mockResolvedValue(null);
+      entrega_tarea_repo.create.mockImplementation((d: any) => ({ ...d, id: 201 }));
+      entrega_tarea_repo.save.mockImplementation((d: any) => Promise.resolve({ ...d, id: 201 }));
+
+      const entrega = await servicio.entregarTareaEscuelaLideres(
+        {
+          becario_id: 14,
+          tarea_numero: 3,
+          archivo_evidencia_url: 'https://r2.bumand.bo/escuela-lideres/maria-t3.pdf',
+          nombre_archivo: 'Maria_Fernandez_T3.pdf',
+          tamano_archivo: '1.1 MB',
+          comentario_becario: 'Subido por coordinación',
+        },
+        admin_user,
+      );
+
+      expect(entrega.becario_id).toBe(14);
+      expect(entrega.becario_id).not.toBe(admin_user.id);
+      expect(entrega.estado).toBe(EstadoEntregaTarea.ENTREGADO);
+      expect(entrega.archivo_evidencia_url).toBe('https://r2.bumand.bo/escuela-lideres/maria-t3.pdf');
+      expect(entrega_tarea_repo.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          becario_id: 14,
+          tarea_numero: 3,
+          periodo_id: 2,
+          nombre_archivo: 'Maria_Fernandez_T3.pdf',
+        }),
+      );
+    });
+
+    it('debe rechazar subida por ADMINISTRADOR si omite becario_id o si el becario no existe', async () => {
+      const admin_user: Usuario = { id: 1, nombre: 'Admin', rol: Rol.ADMINISTRADOR } as any;
+
+      await expect(
+        servicio.entregarTareaEscuelaLideres(
+          {
+            tarea_numero: 3,
+            archivo_evidencia_url: 'https://r2.bumand.bo/escuela-lideres/test.pdf',
+          },
+          admin_user,
+        ),
+      ).rejects.toThrow('Se requiere especificar un becario_id válido');
+
+      becario_repo.findOne.mockResolvedValue(null);
+      await expect(
+        servicio.entregarTareaEscuelaLideres(
+          {
+            becario_id: 999,
+            tarea_numero: 3,
+            archivo_evidencia_url: 'https://r2.bumand.bo/escuela-lideres/test.pdf',
+          },
+          admin_user,
+        ),
+      ).rejects.toThrow('No se encontró el becario con ID 999.');
+    });
+
+    it('debe listar masivamente las entregas de todos los becarios activos para una tarea específica', async () => {
+      const admin_user: Usuario = { id: 1, nombre: 'Admin', rol: Rol.ADMINISTRADOR } as any;
+      periodo_repo.findOne.mockResolvedValue({ id: 2, estado: EstadoPeriodo.ABIERTO });
+      becario_repo.find.mockResolvedValue([
+        { id: 1, nombre: 'Ana Quispe', ci: '1234567', carrera: 'Derecho', usuario: { estado: 'activo' } },
+        { id: 2, nombre: 'Luis Mamani', ci: '7654321', carrera: 'Sistemas', usuario: { estado: 'activo' } },
+        { id: 3, nombre: 'Becario Inactivo', ci: '9999999', carrera: 'Medicina', usuario: { estado: 'inactivo' } },
+      ]);
+      entrega_tarea_repo.find.mockResolvedValue([
+        {
+          id: 55,
+          becario_id: 1,
+          periodo_id: 2,
+          tarea_numero: 2,
+          estado: EstadoEntregaTarea.REVISADO,
+          archivo_evidencia_url: 'https://r2.bumand.bo/escuela-lideres/ana-t2.pdf',
+          nombre_archivo: 'Ana_Quispe_T2.pdf',
+          tamano_archivo: '850 KB',
+          puntaje_obtenido: 8.33,
+          ponderacion_maxima: 8.33,
+          comentario_revisor: 'Muy bien',
+          fecha_entrega: new Date('2026-10-10T12:00:00Z'),
+          fecha_revision: new Date('2026-10-11T12:00:00Z'),
+        },
+      ]);
+
+      const resultado = await servicio.obtenerEntregasPorTareaEscuelaLideres(2, admin_user);
+
+      expect(resultado.periodo_id).toBe(2);
+      expect(resultado.tarea.numero).toBe(2);
+      expect(resultado.resumen.total_becarios).toBe(2);
+      expect(resultado.resumen.revisadas).toBe(1);
+      expect(resultado.resumen.pendientes).toBe(1);
+      expect(resultado.resumen.con_evidencia).toBe(1);
+      expect(resultado.entregas).toHaveLength(2);
+      expect(resultado.entregas[0]).toEqual(
+        expect.objectContaining({
+          becario_id: 1,
+          nombre_completo: 'Ana Quispe',
+          estado: EstadoEntregaTarea.REVISADO,
+          calificacion_100: 100,
+          archivo_url: 'https://r2.bumand.bo/escuela-lideres/ana-t2.pdf',
+        }),
+      );
+      expect(resultado.entregas[1]).toEqual(
+        expect.objectContaining({
+          becario_id: 2,
+          nombre_completo: 'Luis Mamani',
+          estado: EstadoEntregaTarea.PENDIENTE,
+          entrega_id: null,
+          archivo_url: null,
+        }),
+      );
+    });
   });
 
   describe('Seguridad QR Mentor, Estado F-03, Resolución ID/Periodo y Prevención de Duplicados', () => {

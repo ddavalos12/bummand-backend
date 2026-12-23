@@ -59,7 +59,7 @@ import { Public } from '../autenticacion/publico.decorador';
 import { UsuarioActual } from '../autenticacion/usuario-actual.decorador';
 import { Rol, Usuario } from '../usuarios/entidades/usuario.entidad';
 
-const LIMITE_TAMANO_ARCHIVO_EVALUACION_BYTES = 15 * 1024 * 1024;
+const LIMITE_TAMANO_ARCHIVO_EVALUACION_BYTES = 25 * 1024 * 1024;
 
 const opciones_subida_evaluaciones = {
   storage: memoryStorage(),
@@ -1293,12 +1293,32 @@ export class EvaluacionesControlador {
     };
   }
 
+  @Roles(Rol.ADMINISTRADOR, Rol.SUPERVISOR)
+  @Get('escuela-lideres/tarea/:numero/entregas')
+  @ApiOperation({
+    summary: 'Listar entregas de todos los becarios activos para una tarea específica de Escuela de Líderes',
+    description: 'Devuelve la nómina completa de becarios activos con su entrega actual (o estado pendiente) para evitar peticiones individuales.',
+  })
+  @ApiParam({ name: 'numero', description: 'Número de tarea CETI', type: Number })
+  @ApiQuery({ name: 'periodo_id', required: false, description: 'ID del periodo académico' })
+  obtenerEntregasPorTareaEscuelaLideres(
+    @Param('numero', ParseIntPipe) numero: number,
+    @UsuarioActual() usuario: Usuario,
+    @Query('periodo_id') periodo_id?: number,
+  ) {
+    return this.evaluaciones_servicio.obtenerEntregasPorTareaEscuelaLideres(
+      numero,
+      usuario,
+      periodo_id ? Number(periodo_id) : undefined,
+    );
+  }
+
   @Roles(Rol.BECARIO, Rol.SUPERVISOR, Rol.ADMINISTRADOR)
   @Post('escuela-lideres/tarea/:numero/evidencia')
   @UseInterceptors(AnyFilesInterceptor(opciones_subida_evaluaciones))
   @ApiConsumes('multipart/form-data')
   @ApiOperation({
-    summary: 'Alias APK: Subir evidencia documental de una tarea específica de Escuela de Líderes',
+    summary: 'Alias APK/Web: Subir evidencia documental de una tarea específica de Escuela de Líderes',
   })
   async subirEvidenciaTareaPorNumeroLideres(
     @Param('numero', ParseIntPipe) numero: number,
@@ -1310,17 +1330,29 @@ export class EvaluacionesControlador {
     if (!archivo) {
       throw new BadRequestException('Se requiere adjuntar un archivo de evidencia');
     }
+    const becario_id_body = body?.becario_id ? Number(body.becario_id) : undefined;
+    if (
+      usuario?.rol !== Rol.BECARIO &&
+      (!becario_id_body || !Number.isFinite(becario_id_body) || becario_id_body <= 0)
+    ) {
+      throw new BadRequestException(
+        'Se requiere especificar becario_id para subir la evidencia en nombre del becario.',
+      );
+    }
     const resultado = await this.almacenamiento_servicio.guardarArchivo(
       archivo,
       'escuela-lideres',
       'ceti',
     );
     const url = resultado.url;
-    const tamano_archivo = `${(archivo.size / 1024).toFixed(1)} KB`;
+    const tamano_archivo =
+      archivo.size >= 1024 * 1024
+        ? `${(archivo.size / (1024 * 1024)).toFixed(1)} MB`
+        : `${Math.max(1, Math.round(archivo.size / 1024))} KB`;
     const entrega = await this.evaluaciones_servicio.entregarTareaEscuelaLideres(
       {
         tarea_numero: numero,
-        becario_id: body?.becario_id ? Number(body.becario_id) : undefined,
+        becario_id: becario_id_body,
         periodo_id: body?.periodo_id ? Number(body.periodo_id) : undefined,
         archivo_evidencia_url: url,
         nombre_archivo: archivo.originalname,
