@@ -30,7 +30,9 @@ import {
   obtenerIdsBecariosDesignadosMentor,
 } from '../../utilidades/filtro-mentor.utilidad';
 import {
+  avanzarMesPeriodo,
   calcularSegundosEntreHoras,
+  DIA_CORTE_MENSUAL_BANCARIO,
   extraerHoraInicioHorario,
   formatearSegundosAHhmmss,
   obtenerFechaHoraBolivia,
@@ -171,31 +173,71 @@ export interface RespuestaAsistenciaPaginada {
   resumen: ResumenAuditoriaAsistencia;
 }
 
-export const PERIODOS_GESTION_2026 = [
-  '2026-03',
-  '2026-04',
-  '2026-05',
-  '2026-06',
-  '2026-07',
-  '2026-08',
-  '2026-09',
-  '2026-10',
-  '2026-11',
-  '2026-12',
-];
+export const PERIODO_INICIO_GESTION = '2026-03';
+export const PERIODO_FIN_MINIMO_GESTION = '2026-12';
 
-export const NOMBRES_MESES_GESTION: Record<string, string> = {
-  '2026-03': 'Marzo 2026',
-  '2026-04': 'Abril 2026',
-  '2026-05': 'Mayo 2026',
-  '2026-06': 'Junio 2026',
-  '2026-07': 'Julio 2026',
-  '2026-08': 'Agosto 2026',
-  '2026-09': 'Septiembre 2026',
-  '2026-10': 'Octubre 2026',
-  '2026-11': 'Noviembre 2026',
-  '2026-12': 'Diciembre 2026',
-};
+export function generarPeriodosGestion(
+  fecha_referencia: Date = new Date(),
+  periodo_inicio: string = PERIODO_INICIO_GESTION,
+): string[] {
+  const bo = obtenerFechaHoraBolivia(fecha_referencia);
+  const periodo_actual = obtenerPeriodoActualBolivia(fecha_referencia);
+  let periodo_fin =
+    periodo_actual > PERIODO_FIN_MINIMO_GESTION
+      ? periodo_actual
+      : PERIODO_FIN_MINIMO_GESTION;
+
+  // En el día de cierre (24), pre-habilita el siguiente ciclo (ej. 2027-01 en 2026-12-24)
+  if (bo.dia === DIA_CORTE_MENSUAL_BANCARIO - 1) {
+    const [anio_act, mes_act] = periodo_actual.split('-').map(Number);
+    if (!Number.isNaN(anio_act) && !Number.isNaN(mes_act)) {
+      const siguiente_ciclo = avanzarMesPeriodo(anio_act, mes_act, 1);
+      const periodo_siguiente = `${String(siguiente_ciclo.anio).padStart(4, '0')}-${String(siguiente_ciclo.mes).padStart(2, '0')}`;
+      if (periodo_siguiente > periodo_fin) {
+        periodo_fin = periodo_siguiente;
+      }
+    }
+  }
+
+  const [anio_ini, mes_ini] = periodo_inicio.split('-').map(Number);
+  const [anio_fin, mes_fin] = periodo_fin.split('-').map(Number);
+  if (
+    Number.isNaN(anio_ini) ||
+    Number.isNaN(mes_ini) ||
+    Number.isNaN(anio_fin) ||
+    Number.isNaN(mes_fin)
+  ) {
+    return [];
+  }
+
+  const periodos: string[] = [];
+  let anio = anio_ini;
+  let mes = mes_ini;
+  while (anio < anio_fin || (anio === anio_fin && mes <= mes_fin)) {
+    periodos.push(
+      `${String(anio).padStart(4, '0')}-${String(mes).padStart(2, '0')}`,
+    );
+    const siguiente = avanzarMesPeriodo(anio, mes, 1);
+    anio = siguiente.anio;
+    mes = siguiente.mes;
+  }
+  return periodos;
+}
+
+export function construirNombresMesesGestion(
+  periodos: string[],
+): Record<string, string> {
+  const nombres: Record<string, string> = {};
+  for (const periodo of periodos) {
+    nombres[periodo] = obtenerNombrePeriodoDesdeIso(periodo);
+  }
+  return nombres;
+}
+
+export const PERIODOS_GESTION_2026: string[] = generarPeriodosGestion();
+
+export const NOMBRES_MESES_GESTION: Record<string, string> =
+  construirNombresMesesGestion(PERIODOS_GESTION_2026);
 
 export const NOMBRES_DIAS_SEMANA = [
   'Domingo',
@@ -2126,9 +2168,10 @@ export class AsistenciaServicio {
 
     const todos_los_extractos: ExtractoMensualAsistencia[] = [];
     const clave_mes_actual = obtenerPeriodoActualBolivia();
+    const periodos_gestion_dinamicos = generarPeriodosGestion();
     const periodos_evaluar = Array.from(
       new Set([
-        ...PERIODOS_GESTION_2026,
+        ...periodos_gestion_dinamicos,
         clave_mes_actual,
         ...Object.keys(registros_por_mes),
         ...Object.keys(permisos_por_mes),

@@ -96,7 +96,7 @@ export function obtenerFechaHoraBolivia(base: Date = new Date()): FechaHoraBoliv
   }
 }
 
-export const DIA_CORTE_MENSUAL_BANCARIO = 24;
+export const DIA_CORTE_MENSUAL_BANCARIO = 25;
 
 export function avanzarMesPeriodo(anio: number, mes: number, delta: number): { anio: number; mes: number } {
   const indice = anio * 12 + (mes - 1) + delta;

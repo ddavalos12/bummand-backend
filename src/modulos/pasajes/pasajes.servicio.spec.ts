@@ -840,6 +840,121 @@ describe('PasajesServicio', () => {
       );
     });
 
+    it('no mezcla recorridos del 2026-12-25 en un borrador de Diciembre 2026: filtra por periodo y crea/usa Enero 2027 (2026-12-24 sigue en Diciembre 2026)', async () => {
+      const borrador_dic = {
+        id: 41,
+        becario_id: 5,
+        periodo: 'Diciembre 2026',
+        estado: EstadoSolicitud.BORRADOR,
+        monto_total: 0,
+        monto_devolucion: 0,
+      };
+      const borradores_en_bd: any[] = [borrador_dic];
+
+      solicitud_repo.findOne.mockImplementation(async ({ where }: any) => {
+        const criterios = Array.isArray(where) ? where : [where];
+        return (
+          borradores_en_bd.find((s) =>
+            criterios.some(
+              (c: any) =>
+                (c.becario_id === undefined || c.becario_id === s.becario_id) &&
+                (c.estado === undefined || c.estado === s.estado) &&
+                (c.periodo === undefined || c.periodo === s.periodo),
+            ),
+          ) || null
+        );
+      });
+      solicitud_repo.create.mockImplementation((d: any) => ({ ...d, id: 42 }));
+      solicitud_repo.save.mockImplementation(async (d: any) => {
+        if (!borradores_en_bd.some((s) => s.id === d.id)) {
+          borradores_en_bd.push(d);
+        }
+        return d;
+      });
+      recorrido_repo.find.mockResolvedValue([{ tarifa: 3.0, tipo_actividad: 'practicas' }]);
+
+      // 1) Recorrido del 2026-12-24 (día 24 < 25) -> usa el borrador existente de 'Diciembre 2026'
+      const rec_24 = await servicio.agregarRecorrido({
+        becario_id: 5,
+        fecha: '2026-12-24',
+        tramo: Tramo.IDA,
+        origen: 'Ceja',
+        destino: 'Oficina Central',
+        tarifa: 3.0,
+      });
+      expect(rec_24.solicitud_id).toBe(41);
+      expect(solicitud_repo.findOne).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.arrayContaining([
+            expect.objectContaining({
+              becario_id: 5,
+              estado: EstadoSolicitud.BORRADOR,
+              periodo: 'Diciembre 2026',
+            }),
+          ]),
+        }),
+      );
+
+      // 2) Recorrido del 2026-12-25 (día 25 >= 25) -> NO se mezcla en 'Diciembre 2026', crea 'Enero 2027'
+      const rec_25 = await servicio.agregarRecorrido({
+        becario_id: 5,
+        fecha: '2026-12-25',
+        tramo: Tramo.IDA,
+        origen: 'Ceja',
+        destino: 'Oficina Central',
+        tarifa: 3.0,
+      });
+      expect(rec_25.solicitud_id).toBe(42);
+      expect(solicitud_repo.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          becario_id: 5,
+          periodo: 'Enero 2027',
+          estado: EstadoSolicitud.BORRADOR,
+        }),
+      );
+    });
+
+    it('permite enviar Diciembre 2026 el 2026-12-24 y bloquea envío de Enero 2027 hasta el 2027-01-24', async () => {
+      solicitud_repo.findOne.mockResolvedValueOnce({
+        id: 50,
+        becario_id: 5,
+        periodo: 'Diciembre 2026',
+        estado: EstadoSolicitud.BORRADOR,
+        recorridos: [{ id: 1, tarifa: 2.5 }],
+      });
+      const enviada_dic = await servicio.enviarSolicitud(
+        50,
+        5,
+        new Date('2026-12-24T14:00:00.000Z'),
+      );
+      expect(enviada_dic.estado).toBe(EstadoSolicitud.PENDIENTE);
+
+      solicitud_repo.findOne.mockResolvedValueOnce({
+        id: 51,
+        becario_id: 5,
+        periodo: 'Enero 2027',
+        estado: EstadoSolicitud.BORRADOR,
+        recorridos: [{ id: 2, tarifa: 3.0 }],
+      });
+      await expect(
+        servicio.enviarSolicitud(51, 5, new Date('2026-12-25T14:00:00.000Z')),
+      ).rejects.toThrow(BadRequestException);
+
+      solicitud_repo.findOne.mockResolvedValueOnce({
+        id: 51,
+        becario_id: 5,
+        periodo: 'Enero 2027',
+        estado: EstadoSolicitud.BORRADOR,
+        recorridos: [{ id: 2, tarifa: 3.0 }],
+      });
+      const enviada_ene27 = await servicio.enviarSolicitud(
+        51,
+        5,
+        new Date('2027-01-24T14:00:00.000Z'),
+      );
+      expect(enviada_ene27.estado).toBe(EstadoSolicitud.PENDIENTE);
+    });
+
     it('evalúa regla del día 24 según fecha oficial en America/La_Paz', async () => {
       solicitud_repo.findOne.mockResolvedValue({
         id: 1,

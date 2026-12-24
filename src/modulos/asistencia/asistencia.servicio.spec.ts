@@ -8,6 +8,7 @@ import {
   PERIODOS_GESTION_2026,
   RADIO_MINIMO_OPERATIVO_M,
   calcularRadioEfectivoGeocerca,
+  generarPeriodosGestion,
 } from './asistencia.servicio';
 import { RegistroAsistencia, TipoAsistencia, EstadoAprobacionAsistencia } from './entidades/registro-asistencia.entidad';
 import { Becario } from '../becarios/entidades/becario.entidad';
@@ -705,8 +706,8 @@ describe('AsistenciaServicio', () => {
       expect(NOMBRES_MESES_GESTION['2026-12']).toBe('Diciembre 2026');
     });
 
-    it('calcula mes_actual en America/La_Paz incluso en borde de corte día 24 y UTC', async () => {
-      jest.setSystemTime(new Date('2026-11-24T02:00:00.000Z')); // 2026-11-23 22:00 en La Paz -> Noviembre 2026
+    it('calcula mes_actual en America/La_Paz incluso en borde de corte día 25 y UTC', async () => {
+      jest.setSystemTime(new Date('2026-11-25T02:00:00.000Z')); // 2026-11-24 22:00 en La Paz -> Noviembre 2026
       becario_repo.find.mockResolvedValue([
         {
           id: 7,
@@ -714,8 +715,8 @@ describe('AsistenciaServicio', () => {
           carrera: 'Sistemas',
           usuario: { nombre: 'Becario Prueba' },
           registros_asistencia: [
-            { id: 1, fecha: '2026-11-15', tipo: TipoAsistencia.PRACTICAS, horas_trabajadas: 4 },
-            { id: 2, fecha: '2026-11-24', tipo: TipoAsistencia.PRACTICAS, horas_trabajadas: 6 },
+            { id: 1, fecha: '2026-11-24', tipo: TipoAsistencia.PRACTICAS, horas_trabajadas: 4 },
+            { id: 2, fecha: '2026-11-25', tipo: TipoAsistencia.PRACTICAS, horas_trabajadas: 6 },
           ],
         },
       ]);
@@ -725,11 +726,73 @@ describe('AsistenciaServicio', () => {
       expect(nov_bo[0].horas_mes_actual).toBe(4);
       expect(nov_bo[0].horas_mes_actual_hms).toBe('04:00:00');
 
-      jest.setSystemTime(new Date('2026-11-24T12:00:00.000Z')); // 2026-11-24 08:00 en La Paz -> Diciembre 2026
+      jest.setSystemTime(new Date('2026-11-25T12:00:00.000Z')); // 2026-11-25 08:00 en La Paz -> Diciembre 2026
       const dic_bo = await servicio.obtenerHorasMensuales();
       expect(dic_bo[0].mes_actual).toBe('2026-12');
       expect(dic_bo[0].horas_mes_actual).toBe(6);
       expect(dic_bo[0].horas_mes_actual_hms).toBe('06:00:00');
+    });
+
+    it('genera dinámicamente periodos desde 2026-03 hasta 2027-01+ con corte oficial día 25 (ciclo 25..24)', async () => {
+      // Día 24/12/2026: ciclo activo sigue siendo 2026-12 pero pre-incluye 2027-01 sin borrar 2026
+      const periodos_24_dic = generarPeriodosGestion(new Date('2026-12-24T14:00:00.000Z'));
+      expect(periodos_24_dic[0]).toBe('2026-03');
+      expect(periodos_24_dic).toContain('2026-12');
+      expect(periodos_24_dic).toContain('2027-01');
+
+      // Día 25/12/2026: arranca Enero 2027 (2027-01) conservando 2026-03..2026-12
+      const periodos_25_dic = generarPeriodosGestion(new Date('2026-12-25T14:00:00.000Z'));
+      expect(periodos_25_dic).toContain('2026-03');
+      expect(periodos_25_dic).toContain('2026-12');
+      expect(periodos_25_dic[periodos_25_dic.length - 1]).toBe('2027-01');
+
+      // Futuro 2027: 25/02/2027 -> genera hasta 2027-03 dinámicamente
+      const periodos_2027 = generarPeriodosGestion(new Date('2027-02-25T14:00:00.000Z'));
+      expect(periodos_2027).toContain('2027-01');
+      expect(periodos_2027).toContain('2027-02');
+      expect(periodos_2027[periodos_2027.length - 1]).toBe('2027-03');
+
+      // Extracto mensual separa 2026-12-24 (Diciembre 2026, 25..24) de 2026-12-25 (Enero 2027, 25..24)
+      jest.setSystemTime(new Date('2026-12-25T14:00:00.000Z'));
+      becario_repo.findOne.mockResolvedValue({
+        id: 7,
+        usuario_id: 20,
+        lugar_practica: { nombre: 'Oficina Central' },
+      });
+      asistencia_repo.find.mockResolvedValue([
+        {
+          id: 11,
+          becario_id: 7,
+          fecha: '2026-12-24',
+          tipo: TipoAsistencia.PRACTICAS,
+          hora_ingreso: '08:00:00',
+          hora_salida: '12:00:00',
+          horas_trabajadas: 4,
+        },
+        {
+          id: 12,
+          becario_id: 7,
+          fecha: '2026-12-25',
+          tipo: TipoAsistencia.PRACTICAS,
+          hora_ingreso: '08:00:00',
+          hora_salida: '13:00:00',
+          horas_trabajadas: 5,
+        },
+      ]);
+
+      const resp = await servicio.obtenerExtractoMensual(7);
+      const ext_dic = resp.extractos.find((e) => e.periodo === '2026-12');
+      const ext_ene27 = resp.extractos.find((e) => e.periodo === '2027-01');
+
+      expect(ext_dic?.fecha_inicio_corte).toBe('2026-11-25');
+      expect(ext_dic?.fecha_fin_corte).toBe('2026-12-24');
+      expect(ext_dic?.horas_acumuladas).toBe(4);
+
+      expect(ext_ene27?.mes_nombre).toBe('Enero 2027');
+      expect(ext_ene27?.fecha_inicio_corte).toBe('2026-12-25');
+      expect(ext_ene27?.fecha_fin_corte).toBe('2027-01-24');
+      expect(ext_ene27?.horas_acumuladas).toBe(5);
+      expect(ext_ene27?.estado_meta).toBe('en_progreso');
     });
 
     it('genera extracto de Diciembre 2026 y marca estado_meta dinámico según ciclo actual', async () => {

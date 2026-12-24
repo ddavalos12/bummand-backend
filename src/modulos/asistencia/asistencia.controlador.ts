@@ -238,7 +238,7 @@ export class AsistenciaControlador {
   @Roles(Rol.ADMINISTRADOR, Rol.SUPERVISOR, Rol.BECARIO)
   @ApiOperation({
     summary: 'Resumen de horas mensuales trabajadas por becario',
-    description: 'Devuelve el resumen de horas acumuladas por mes (corte día 24) para cada becario y el total acumulado en el periodo.',
+    description: 'Devuelve el resumen de horas acumuladas por mes (corte día 25, ciclo 25 al 24) para cada becario y el total acumulado en el periodo.',
   })
   @ApiQuery({ name: 'mes', required: false, description: 'Periodo de corte (ej. 2026-12)' })
   @ApiResponse({

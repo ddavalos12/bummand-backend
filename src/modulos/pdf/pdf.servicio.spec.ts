@@ -1046,7 +1046,7 @@ describe('PdfServicio - Planillas Oficiales de Donación (Refrigerio y Transport
       }
     });
 
-    it('parsearMes y resolverNombreMesPlanilla usan el mes dinámico en America/La_Paz cuando se omite parámetro', () => {
+    it('parsearMes y resolverNombreMesPlanilla usan el mes dinámico en America/La_Paz con corte día 25 (ciclo 25..24)', () => {
       jest.useFakeTimers();
       try {
         jest.setSystemTime(new Date('2026-12-15T14:00:00.000Z'));
@@ -1054,19 +1054,44 @@ describe('PdfServicio - Planillas Oficiales de Donación (Refrigerio y Transport
         expect(parseado).toEqual({
           anio: 2026,
           mes_num: 12,
-          fecha_inicio: '2026-11-24',
-          fecha_fin: '2026-12-23',
+          fecha_inicio: '2026-11-25',
+          fecha_fin: '2026-12-24',
           mes_nombre: 'Diciembre 2026',
         });
         expect(servicio.resolverNombreMesPlanilla({})).toBe('Diciembre');
 
-        jest.setSystemTime(new Date('2026-11-24T02:00:00.000Z')); // 23 nov 22:00 en Bolivia -> Noviembre 2026
+        jest.setSystemTime(new Date('2026-11-25T02:00:00.000Z')); // 24 nov 22:00 en Bolivia -> Noviembre 2026
         expect(servicio.parsearMes().mes_nombre).toBe('Noviembre 2026');
         expect(servicio.resolverNombreMesPlanilla({})).toBe('Noviembre');
 
-        jest.setSystemTime(new Date('2026-11-24T12:00:00.000Z')); // 24 nov 08:00 en Bolivia -> Diciembre 2026
+        jest.setSystemTime(new Date('2026-11-25T12:00:00.000Z')); // 25 nov 08:00 en Bolivia -> Diciembre 2026
         expect(servicio.parsearMes().mes_nombre).toBe('Diciembre 2026');
         expect(servicio.resolverNombreMesPlanilla({})).toBe('Diciembre');
+
+        // Cruce de año: 2026-12-24 sigue en Diciembre 2026; 2026-12-25 inicia Enero 2027
+        jest.setSystemTime(new Date('2026-12-24T14:00:00.000Z'));
+        expect(servicio.parsearMes().mes_nombre).toBe('Diciembre 2026');
+        expect(servicio.resolverNombreMesPlanilla({})).toBe('Diciembre');
+
+        jest.setSystemTime(new Date('2026-12-25T14:00:00.000Z'));
+        expect(servicio.parsearMes()).toEqual({
+          anio: 2027,
+          mes_num: 1,
+          fecha_inicio: '2026-12-25',
+          fecha_fin: '2027-01-24',
+          mes_nombre: 'Enero 2027',
+        });
+        expect(servicio.resolverNombreMesPlanilla({})).toBe('Enero');
+
+        // Solo fecha_inicio sin fecha_fin ni mes: respeta corte día 25
+        expect(servicio.resolverNombreMesPlanilla({ fecha_inicio: '2026-12-24' })).toBe('Diciembre');
+        expect(servicio.resolverNombreMesPlanilla({ fecha_inicio: '2026-12-25' })).toBe('Enero');
+        expect(
+          servicio.resolverNombreMesPlanilla({
+            fecha_inicio: '2026-12-25',
+            fecha_fin: '2026-12-31',
+          }),
+        ).toBe('Enero');
       } finally {
         jest.useRealTimers();
       }

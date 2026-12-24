@@ -5030,11 +5030,41 @@ export class PdfServicio {
       );
     }
 
-    const fecha_referencia = (
-      opciones.fecha_fin ||
-      opciones.fecha_inicio ||
-      ''
-    ).trim();
+    const fecha_fin_limpia = (opciones.fecha_fin || '').trim();
+    const fecha_inicio_limpia = (opciones.fecha_inicio || '').trim();
+
+    if (fecha_inicio_limpia && !fecha_fin_limpia) {
+      const periodo_corte = obtenerPeriodoCorteDesdeFechaIso(fecha_inicio_limpia);
+      if (periodo_corte) {
+        const indice = Number(periodo_corte.slice(5, 7));
+        if (indice >= 1 && indice <= 12) {
+          return MESES_ESPANOL[indice - 1];
+        }
+      }
+    }
+
+    if (fecha_fin_limpia && !fecha_inicio_limpia) {
+      const periodo_corte = obtenerPeriodoCorteDesdeFechaIso(fecha_fin_limpia);
+      if (periodo_corte) {
+        const indice = Number(periodo_corte.slice(5, 7));
+        if (indice >= 1 && indice <= 12) {
+          return MESES_ESPANOL[indice - 1];
+        }
+      }
+    }
+
+    if (fecha_inicio_limpia && fecha_fin_limpia) {
+      const periodo_ini = obtenerPeriodoCorteDesdeFechaIso(fecha_inicio_limpia);
+      const periodo_fin = obtenerPeriodoCorteDesdeFechaIso(fecha_fin_limpia);
+      if (periodo_ini && periodo_fin && periodo_ini === periodo_fin) {
+        const indice = Number(periodo_fin.slice(5, 7));
+        if (indice >= 1 && indice <= 12) {
+          return MESES_ESPANOL[indice - 1];
+        }
+      }
+    }
+
+    const fecha_referencia = fecha_fin_limpia || fecha_inicio_limpia;
     if (fecha_referencia) {
       const coincidencia_fecha = fecha_referencia.match(/^\d{4}-(\d{1,2})/);
       if (coincidencia_fecha) {

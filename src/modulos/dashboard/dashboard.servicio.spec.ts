@@ -330,4 +330,63 @@ describe('DashboardServicio', () => {
       expect(escuela.asistencia_semanal.asistieron).toHaveLength(1);
     });
   });
+
+  describe('Separación de horas por periodo YYYY-MM en cruce 2026 → Enero 2027 (corte día 25)', () => {
+    it('no mezcla horas de 2027-01 (2026-12-25..31) con Enero 2026 (2026-01) y mantiene 2026-12-24 en Diciembre 2026', async () => {
+      becario_repo.find.mockResolvedValue([
+        { id: 1, carrera: 'Sistemas', usuario: { nombre: 'Becario Cruce' } },
+      ]);
+      asistencia_repo.find.mockResolvedValue([
+        {
+          becario_id: 1,
+          horas_trabajadas: 5.0,
+          fecha: new Date('2026-01-15'),
+          dentro_de_horario: true,
+          dentro_de_radio: true,
+        },
+        {
+          becario_id: 1,
+          horas_trabajadas: 4.0,
+          fecha: new Date('2026-12-24'), // día 24 < 25 -> Diciembre 2026 (2026-12)
+          dentro_de_horario: true,
+          dentro_de_radio: true,
+        },
+        {
+          becario_id: 1,
+          horas_trabajadas: 6.0,
+          fecha: new Date('2026-12-25'), // día 25 >= 25 -> Enero 2027 (2027-01)
+          dentro_de_horario: true,
+          dentro_de_radio: true,
+        },
+      ]);
+      pasajes_repo.find.mockResolvedValue([]);
+      evaluacion_repo.count.mockResolvedValue(0);
+
+      // 1) Consulta anual 2026: Enero 2026 debe tener solo 5h (NO 11h) y Diciembre 2026 4h
+      const stats_2026 = await servicio.obtenerEstadisticas(
+        undefined,
+        '2026-01-01',
+        '2026-12-31',
+      );
+      const ene_2026 = stats_2026.tendencia_horas.find((t) => t.mes === 'Ene');
+      const dic_2026 = stats_2026.tendencia_horas.find((t) => t.mes === 'Dic');
+      expect(ene_2026?.periodo).toBe('2026-01');
+      expect(ene_2026?.horas).toBe(5);
+      expect(dic_2026?.periodo).toBe('2026-12');
+      expect(dic_2026?.horas).toBe(4);
+      expect(
+        stats_2026.tendencia_horas_por_periodo?.find((t) => t.periodo === '2027-01')?.horas,
+      ).toBe(6);
+
+      // 2) Consulta ciclo Enero 2027 (2026-12-25..2027-01-24): Ene debe ser 2027-01 con 6h
+      const stats_ene27 = await servicio.obtenerEstadisticas(
+        undefined,
+        '2026-12-25',
+        '2027-01-24',
+      );
+      const ene_2027 = stats_ene27.tendencia_horas.find((t) => t.mes === 'Ene');
+      expect(ene_2027?.periodo).toBe('2027-01');
+      expect(ene_2027?.horas).toBe(6);
+    });
+  });
 });

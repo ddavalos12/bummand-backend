@@ -456,20 +456,33 @@ export class PasajesServicio {
       }
     }
 
+    const fecha_iso_rec = extraerFechaIsoSinDesfase(dto.fecha);
+    const periodo_iso = fecha_iso_rec
+      ? obtenerPeriodoCorteDesdeFechaIso(fecha_iso_rec) || fecha_iso_rec.slice(0, 7)
+      : obtenerPeriodoActualBolivia();
+    const periodo_calculado = obtenerNombrePeriodoDesdeIso(periodo_iso);
+
     let solicitud = await this.solicitudRepositorio.findOne({
       where: [
-        { becario_id: becario_id_real, estado: EstadoSolicitud.BORRADOR },
-        ...(dto.becario_id ? [{ becario: { usuario_id: dto.becario_id }, estado: EstadoSolicitud.BORRADOR }] : []),
+        {
+          becario_id: becario_id_real,
+          estado: EstadoSolicitud.BORRADOR,
+          periodo: periodo_calculado,
+        },
+        ...(dto.becario_id
+          ? [
+              {
+                becario: { usuario_id: dto.becario_id },
+                estado: EstadoSolicitud.BORRADOR,
+                periodo: periodo_calculado,
+              },
+            ]
+          : []),
       ],
       order: { created_at: 'DESC' },
     });
 
     if (!solicitud) {
-      const fecha_iso_rec = extraerFechaIsoSinDesfase(dto.fecha);
-      const periodo_iso = fecha_iso_rec
-        ? obtenerPeriodoCorteDesdeFechaIso(fecha_iso_rec) || fecha_iso_rec.slice(0, 7)
-        : obtenerPeriodoActualBolivia();
-      const periodo_calculado = obtenerNombrePeriodoDesdeIso(periodo_iso);
       solicitud = this.solicitudRepositorio.create({
         becario_id: becario_id_real,
         periodo: periodo_calculado,

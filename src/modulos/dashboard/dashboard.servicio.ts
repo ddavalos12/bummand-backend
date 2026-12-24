@@ -24,6 +24,7 @@ import {
   obtenerDiaSemanaDesdeFechaIso,
   obtenerFechaHoraBolivia,
   obtenerHorarioDelDiaSemana,
+  obtenerPeriodoActualBolivia,
   obtenerPeriodoCorteDesdeFechaIso,
   parsearMinutosDesdeHora,
 } from '../../utilidades/fecha-bolivia.utilidad';
@@ -51,6 +52,8 @@ export interface ConsolidadoPresupuesto80 {
 export interface ItemTendenciaMensualHoras {
   mes: string;
   horas: number;
+  periodo?: string;
+  anio?: number;
 }
 
 export interface PosicionRankingPuntualidad {
@@ -70,6 +73,7 @@ export interface EstadisticasDashboard {
   metricas_generales: MetricasGenerales;
   presupuesto_80: ConsolidadoPresupuesto80;
   tendencia_horas: ItemTendenciaMensualHoras[];
+  tendencia_horas_por_periodo?: ItemTendenciaMensualHoras[];
   ranking_puntualidad: PosicionRankingPuntualidad[];
   total_multas_bs?: number;
   multas_recaudadas_bs?: number;
@@ -288,10 +292,7 @@ export class DashboardServicio {
     const total_becarios_activos = becarios.length;
 
     let total_horas_acumuladas = 0;
-    const horas_por_mes: Record<number, number> = {};
-    for (let i = 0; i < 12; i++) {
-      horas_por_mes[i] = 0;
-    }
+    const horas_por_periodo: Record<string, number> = {};
 
     const metricas_becario: Record<
       number,
@@ -338,10 +339,12 @@ export class DashboardServicio {
       total_horas_acumuladas += horas;
 
       if (f_str) {
-        const periodo_corte = obtenerPeriodoCorteDesdeFechaIso(f_str);
-        const mes_num = periodo_corte ? Number(periodo_corte.slice(5, 7)) : Number(f_str.slice(5, 7));
-        if (mes_num >= 1 && mes_num <= 12) {
-          horas_por_mes[mes_num - 1] = (horas_por_mes[mes_num - 1] || 0) + horas;
+        const periodo_corte =
+          obtenerPeriodoCorteDesdeFechaIso(f_str) ||
+          (f_str.length >= 7 ? f_str.slice(0, 7) : null);
+        if (periodo_corte && /^\d{4}-\d{2}$/.test(periodo_corte)) {
+          horas_por_periodo[periodo_corte] =
+            (horas_por_periodo[periodo_corte] || 0) + horas;
         }
       }
 
@@ -365,10 +368,12 @@ export class DashboardServicio {
         metricas_becario[b_id].a_tiempo += 1;
         metricas_becario[b_id].en_radio += 1;
         total_horas_acumuladas += 4.0;
-        const periodo_corte = obtenerPeriodoCorteDesdeFechaIso(f_str);
-        const mes_num = periodo_corte ? Number(periodo_corte.slice(5, 7)) : Number(f_str.slice(5, 7));
-        if (mes_num >= 1 && mes_num <= 12) {
-          horas_por_mes[mes_num - 1] = (horas_por_mes[mes_num - 1] || 0) + 4.0;
+        const periodo_corte =
+          obtenerPeriodoCorteDesdeFechaIso(f_str) ||
+          (f_str.length >= 7 ? f_str.slice(0, 7) : null);
+        if (periodo_corte && /^\d{4}-\d{2}$/.test(periodo_corte)) {
+          horas_por_periodo[periodo_corte] =
+            (horas_por_periodo[periodo_corte] || 0) + 4.0;
         }
       }
     }
@@ -381,10 +386,115 @@ export class DashboardServicio {
       ? Number((total_horas_acumuladas / total_becarios_activos).toFixed(2))
       : 0;
 
-    const tendencia_horas: ItemTendenciaMensualHoras[] = NOMBRES_MESES.map((mes, idx) => ({
-      mes,
-      horas: Number(horas_por_mes[idx].toFixed(2)),
-    }));
+    const fecha_inicio_iso = extraerFechaIsoSinDesfase(fecha_inicio);
+    const fecha_fin_iso = extraerFechaIsoSinDesfase(fecha_fin);
+    const periodo_inicio_corte = fecha_inicio_iso
+      ? obtenerPeriodoCorteDesdeFechaIso(fecha_inicio_iso)
+      : null;
+    const periodo_fin_corte = fecha_fin_iso
+      ? obtenerPeriodoCorteDesdeFechaIso(fecha_fin_iso)
+      : null;
+    const anio_ini_corte = periodo_inicio_corte
+      ? Number(periodo_inicio_corte.slice(0, 4))
+      : null;
+    const anio_fin_corte = periodo_fin_corte
+      ? Number(periodo_fin_corte.slice(0, 4))
+      : null;
+    const es_rango_cruce_anio_calendario = Boolean(
+      fecha_inicio_iso &&
+        fecha_fin_iso &&
+        fecha_inicio_iso.slice(0, 4) !== fecha_fin_iso.slice(0, 4) &&
+        anio_ini_corte !== null &&
+        anio_fin_corte !== null &&
+        anio_ini_corte !== anio_fin_corte,
+    );
+
+    let anio_ciclo: number;
+    if (anio_ini_corte !== null && anio_fin_corte !== null) {
+      if (anio_ini_corte === anio_fin_corte) {
+        anio_ciclo = anio_ini_corte;
+      } else if (
+        fecha_inicio_iso &&
+        fecha_fin_iso &&
+        fecha_inicio_iso.slice(0, 4) === fecha_fin_iso.slice(0, 4)
+      ) {
+        anio_ciclo = Number(fecha_inicio_iso.slice(0, 4));
+      } else {
+        anio_ciclo = anio_fin_corte;
+      }
+    } else if (anio_fin_corte !== null) {
+      anio_ciclo = anio_fin_corte;
+    } else if (anio_ini_corte !== null) {
+      anio_ciclo = anio_ini_corte;
+    } else {
+      const periodos_con_datos = Object.keys(horas_por_periodo).sort();
+      const anio_actual_bo = Number(obtenerPeriodoActualBolivia().slice(0, 4));
+      const tiene_datos_anio_actual = periodos_con_datos.some(
+        (p) => Number(p.slice(0, 4)) === anio_actual_bo,
+      );
+      if (tiene_datos_anio_actual) {
+        anio_ciclo = anio_actual_bo;
+      } else if (periodos_con_datos.length > 0) {
+        anio_ciclo = Number(
+          periodos_con_datos[periodos_con_datos.length - 1].slice(0, 4),
+        );
+      } else {
+        anio_ciclo = anio_actual_bo;
+      }
+    }
+
+    const tendencia_horas: ItemTendenciaMensualHoras[] = NOMBRES_MESES.map(
+      (mes, idx) => {
+        const mes_pad = String(idx + 1).padStart(2, '0');
+        let periodo_elegido = `${anio_ciclo}-${mes_pad}`;
+        let anio_elegido = anio_ciclo;
+
+        if (
+          es_rango_cruce_anio_calendario &&
+          periodo_inicio_corte &&
+          periodo_fin_corte &&
+          anio_ini_corte !== null &&
+          anio_fin_corte !== null
+        ) {
+          const candidato_fin = `${anio_fin_corte}-${mes_pad}`;
+          const candidato_ini = `${anio_ini_corte}-${mes_pad}`;
+          if (
+            candidato_fin >= periodo_inicio_corte &&
+            candidato_fin <= periodo_fin_corte
+          ) {
+            periodo_elegido = candidato_fin;
+            anio_elegido = anio_fin_corte;
+          } else if (
+            candidato_ini >= periodo_inicio_corte &&
+            candidato_ini <= periodo_fin_corte
+          ) {
+            periodo_elegido = candidato_ini;
+            anio_elegido = anio_ini_corte;
+          }
+        }
+
+        return {
+          mes,
+          periodo: periodo_elegido,
+          anio: anio_elegido,
+          horas: Number((horas_por_periodo[periodo_elegido] || 0).toFixed(2)),
+        };
+      },
+    );
+
+    const tendencia_horas_por_periodo: ItemTendenciaMensualHoras[] = Object.keys(
+      horas_por_periodo,
+    )
+      .sort((a, b) => a.localeCompare(b))
+      .map((periodo) => {
+        const [anio_p, mes_p] = periodo.split('-').map(Number);
+        return {
+          mes: NOMBRES_MESES[(mes_p || 1) - 1] || periodo,
+          periodo,
+          anio: anio_p,
+          horas: Number((horas_por_periodo[periodo] || 0).toFixed(2)),
+        };
+      });
 
     let total_declarado = 0;
     let total_reembolso_80 = 0;
@@ -485,6 +595,7 @@ export class DashboardServicio {
         monto_pendiente,
       },
       tendencia_horas,
+      tendencia_horas_por_periodo,
       ranking_puntualidad,
       total_multas_bs,
       multas_recaudadas_bs: total_multas_bs,

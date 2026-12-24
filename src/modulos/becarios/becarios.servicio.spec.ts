@@ -376,4 +376,64 @@ describe('BecariosServicio', () => {
       );
     });
   });
+
+  describe('Confirmación mensual de datos con corte día 25 (ciclo 25..24)', () => {
+    it('mantiene 2026-12 (Diciembre 2026) el 2026-12-24 y cambia a 2027-01 (Enero 2027) el 2026-12-25 respetando config.confirmacion_datos_activa', async () => {
+      jest.useFakeTimers();
+      try {
+        // 1) Sin configuracionRepositorio (por defecto true) el 24/12/2026 -> Diciembre 2026
+        jest.setSystemTime(new Date('2026-12-24T14:00:00.000Z'));
+        becario_repo.findOne.mockResolvedValue({
+          id: 12,
+          usuario_id: 77,
+          datos_confirmados: true,
+          datos_validados: true,
+          ultimo_mes_datos_confirmados: '2026-12',
+          fecha_ultima_confirmacion: new Date('2026-11-26T15:00:00.000Z'),
+        });
+
+        const estado_24 = await servicio.obtenerEstadoConfirmacionDatos(77);
+        expect(estado_24.periodo_actual).toBe('2026-12');
+        expect(estado_24.mes_actual).toBe('2026-12');
+        expect(estado_24.periodo_actual_texto).toBe('Diciembre 2026');
+        expect(estado_24.confirmacion_datos_requerida).toBe(true);
+        expect(estado_24.datos_confirmados).toBe(true);
+        expect(estado_24.debe_confirmar).toBe(false);
+
+        // 2) El 25/12/2026 arranca Enero 2027 -> becario con 2026-12 debe confirmar
+        jest.setSystemTime(new Date('2026-12-25T14:00:00.000Z'));
+        const estado_25 = await servicio.obtenerEstadoConfirmacionDatos(77);
+        expect(estado_25.periodo_actual).toBe('2027-01');
+        expect(estado_25.mes_actual).toBe('2027-01');
+        expect(estado_25.periodo_actual_texto).toBe('Enero 2027');
+        expect(estado_25.confirmacion_datos_requerida).toBe(true);
+        expect(estado_25.datos_confirmados).toBe(false);
+        expect(estado_25.debe_confirmar).toBe(true);
+
+        // 3) Si config.confirmacion_datos_activa === false, se respeta explícitamente
+        const config_repo_mock = {
+          findOne: jest.fn().mockResolvedValue({
+            id: 1,
+            confirmacion_datos_activa: false,
+          }),
+        };
+        const servicio_con_config = new BecariosServicio(
+          becario_repo,
+          usuario_repo,
+          undefined,
+          config_repo_mock as any,
+          lugar_practica_repo,
+          asignacion_practica_repo,
+        );
+        const estado_desactivado =
+          await servicio_con_config.obtenerEstadoConfirmacionDatos(77);
+        expect(estado_desactivado.periodo_actual).toBe('2027-01');
+        expect(estado_desactivado.periodo_actual_texto).toBe('Enero 2027');
+        expect(estado_desactivado.confirmacion_datos_requerida).toBe(false);
+        expect(estado_desactivado.debe_confirmar).toBe(false);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+  });
 });

@@ -22,6 +22,7 @@ import { ExcepcionBumand } from '../../nucleo/errores/excepcion-bumand';
 import { CODIGOS_ERROR } from '../../nucleo/errores/codigos-error.constante';
 import {
   obtenerFechaHoraBolivia,
+  obtenerNombrePeriodoDesdeIso,
   obtenerPeriodoActualBolivia,
   obtenerRangoMesBolivia,
 } from '../../utilidades/fecha-bolivia.utilidad';
@@ -586,27 +587,41 @@ export class BecariosServicio {
     debe_confirmar: boolean;
     fecha_ultima_solicitud: string | null;
     mes_actual: string;
+    periodo_actual: string;
+    periodo_actual_texto: string;
   }> {
     const becario = await this.becarioRepositorio.findOne({ where: { usuario_id } });
-    const mes_actual = obtenerPeriodoActualBolivia();
+    const config = this.configuracionRepositorio
+      ? await this.configuracionRepositorio
+          .findOne({ where: { id: 1 } })
+          .catch(() => null)
+      : null;
+    const periodo_actual = obtenerPeriodoActualBolivia();
+    const periodo_actual_texto = obtenerNombrePeriodoDesdeIso(periodo_actual);
+    const confirmacion_datos_requerida =
+      config?.confirmacion_datos_activa !== false;
 
-    const confirmado_este_mes = becario?.ultimo_mes_datos_confirmados === mes_actual;
+    const confirmado_este_mes =
+      becario?.ultimo_mes_datos_confirmados === periodo_actual;
     const datos_confirmados = becario
       ? Boolean(becario.datos_confirmados) && confirmado_este_mes
       : false;
     const datos_validados = becario ? Boolean(becario.datos_validados) : false;
     const debe_confirmar = becario
-      ? (!becario.datos_confirmados || !confirmado_este_mes)
+      ? confirmacion_datos_requerida &&
+        (!becario.datos_confirmados || !confirmado_este_mes)
       : false;
     const fecha_ultima = becario?.fecha_ultima_confirmacion;
 
     return {
-      confirmacion_datos_requerida: true,
+      confirmacion_datos_requerida,
       datos_confirmados,
       datos_validados,
       debe_confirmar,
       fecha_ultima_solicitud: fecha_ultima ? new Date(fecha_ultima).toISOString() : null,
-      mes_actual,
+      mes_actual: periodo_actual,
+      periodo_actual,
+      periodo_actual_texto,
     };
   }
 
