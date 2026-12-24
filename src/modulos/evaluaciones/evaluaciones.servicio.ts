@@ -564,6 +564,8 @@ export class EvaluacionesServicio {
       usuario?.rol === Rol.ADMINISTRADOR || usuario?.rol === Rol.SUPERVISOR;
     const estado_dto_norm = String(dto.estado || '').trim().toLowerCase();
     const accion_dto_norm = String(dto.accion || '').trim().toLowerCase();
+    const solicita_borrador =
+      estado_dto_norm === 'borrador' || estado_dto_norm === EstadoEvaluacion.BORRADOR;
     const solicita_observar =
       !es_rol_becario &&
       (accion_dto_norm === 'observar' ||
@@ -730,15 +732,6 @@ export class EvaluacionesServicio {
           where: { becario_id: becario.id, modulo_id: modulo_1_id, periodo_id: periodo_activo_id },
         });
 
-        if (
-          evaluacion &&
-          !es_revisor_autorizado &&
-          !solicita_observar &&
-          this.esEvaluacionYaEnviada(evaluacion.estado)
-        ) {
-          throw new ConflictException('El formulario ya fue enviado en este periodo');
-        }
-
         if (!evaluacion) {
           const evaluador_id = await resolverEvaluadorPastorId();
           evaluacion = this.evaluacion_repo.create({
@@ -746,7 +739,9 @@ export class EvaluacionesServicio {
             modulo_id: modulo_1_id,
             periodo_id: periodo_activo_id,
             evaluador_id,
-            estado: EstadoEvaluacion.EN_REVISION_ADMINISTRACION,
+            estado: solicita_borrador
+              ? EstadoEvaluacion.BORRADOR
+              : EstadoEvaluacion.EN_REVISION_ADMINISTRACION,
             fecha_evaluacion: new Date(),
           });
           evaluacion = await this.evaluacion_repo.save(evaluacion);
@@ -782,6 +777,21 @@ export class EvaluacionesServicio {
 
     if (!evaluacion) {
       throw new NotFoundException(`No fue posible resolver o crear la evaluación F-03 para el identificador ${id}`);
+    }
+
+    let detalle = await this.evaluacion_pastor_repo.findOne({ where: { evaluacion_id: evaluacion.id } });
+    if (!es_revisor_autorizado && !solicita_observar) {
+      const estado_eval_actual = String(evaluacion.estado || '').toLowerCase();
+      const ya_convalidada =
+        evaluacion.estado === EstadoEvaluacion.COMPLETADO ||
+        estado_eval_actual === 'aprobado' ||
+        estado_eval_actual === 'aprobada' ||
+        detalle?.campos_formulario?.convalidado === true;
+      if (ya_convalidada) {
+        throw new ConflictException(
+          'El formulario F-03 ya fue convalidado por Administración y no puede modificarse',
+        );
+      }
     }
 
     const campos_extra: Record<string, unknown> = {};
@@ -822,11 +832,12 @@ export class EvaluacionesServicio {
 
     const solicita_solo_revision =
       !solicita_observar &&
+      !solicita_borrador &&
       (dto.convalidado === false ||
         estado_dto_norm === 'en_revision' ||
-        estado_dto_norm === 'pendiente' ||
-        estado_dto_norm === 'borrador');
-    const es_convalidado = !solicita_observar && !solicita_solo_revision;
+        estado_dto_norm === 'pendiente');
+    const es_convalidado =
+      !solicita_observar && !solicita_borrador && !solicita_solo_revision;
 
     const motivo_observacion_f03 =
       dto.observaciones_administracion ||
@@ -855,7 +866,6 @@ export class EvaluacionesServicio {
     const pastor_celular_final = truncar(dto.pastor_celular, 30);
     const iglesia_direccion_final = truncar(dto.iglesia_direccion, 255);
 
-    let detalle = await this.evaluacion_pastor_repo.findOne({ where: { evaluacion_id: evaluacion.id } });
     if (!detalle) {
       detalle = this.evaluacion_pastor_repo.create({
         evaluacion_id: evaluacion.id,
@@ -891,11 +901,16 @@ export class EvaluacionesServicio {
         : Number(puntaje_num.toFixed(2));
       evaluacion.puntaje = puntaje_20;
     }
-    evaluacion.estado = solicita_observar
+    const estado_destino = solicita_observar
       ? EstadoEvaluacion.OBSERVADO
-      : es_convalidado
-        ? EstadoEvaluacion.COMPLETADO
-        : EstadoEvaluacion.EN_REVISION_ADMINISTRACION;
+      : solicita_borrador
+        ? evaluacion.estado === EstadoEvaluacion.EN_REVISION_ADMINISTRACION
+          ? EstadoEvaluacion.EN_REVISION_ADMINISTRACION
+          : EstadoEvaluacion.BORRADOR
+        : es_convalidado
+          ? EstadoEvaluacion.COMPLETADO
+          : EstadoEvaluacion.EN_REVISION_ADMINISTRACION;
+    evaluacion.estado = estado_destino;
 
     const datos_form_previos_f03 =
       (evaluacion.datos_formulario as Record<string, any>) || {};
@@ -913,6 +928,10 @@ export class EvaluacionesServicio {
       };
     } else if (dto.observaciones_administracion !== undefined || dto.observaciones !== undefined) {
       evaluacion.observaciones = dto.observaciones_administracion ?? dto.observaciones ?? '';
+    } else if (solicita_borrador) {
+      if (!evaluacion.observaciones) {
+        evaluacion.observaciones = 'Borrador F-03 en progreso.';
+      }
     } else if (
       es_convalidado &&
       evaluacion.observaciones === 'Evaluación F-03 ministerial favorable por el pastor local.'
@@ -943,16 +962,20 @@ export class EvaluacionesServicio {
 
     const estado_respuesta_f03 = solicita_observar
       ? EstadoEvaluacion.OBSERVADO
-      : es_convalidado
-        ? 'completada'
-        : 'en_revision';
+      : estado_destino === EstadoEvaluacion.BORRADOR
+        ? EstadoEvaluacion.BORRADOR
+        : es_convalidado
+          ? 'completada'
+          : 'en_revision';
 
     this.tiempo_real_gateway?.notificarEvaluacion({
       accion: solicita_observar
         ? 'f03_observado'
-        : es_convalidado
-          ? 'f03_aprobado'
-          : 'f03_en_revision',
+        : estado_destino === EstadoEvaluacion.BORRADOR
+          ? 'f03_borrador_guardado'
+          : es_convalidado
+            ? 'f03_aprobado'
+            : 'f03_en_revision',
       modulo_id: 1,
       becario_id: evaluacion.becario_id,
       evaluacion_id: evaluacion.id,
@@ -1400,6 +1423,15 @@ export class EvaluacionesServicio {
       } as any;
     }
 
+    const campos_pastor_norm = this.normalizarCamposFormularioF03(pastor.campos_formulario);
+    const b_pastor = pastor.evaluacion?.becario || evaluacion.becario || becario_db;
+    const elegirTexto = (...candidatos: Array<unknown>): string | null => {
+      for (const c of candidatos) {
+        if (typeof c === 'string' && c.trim() !== '') return c.trim();
+      }
+      return null;
+    };
+
     return Object.assign(pastor, {
       becario_id: becario_id_resuelto,
       estado: evaluacion.estado,
@@ -1407,7 +1439,32 @@ export class EvaluacionesServicio {
       observaciones: evaluacion.observaciones || null,
       archivo_pdf: documento_firmado?.url || evaluacion.archivo_pdf || null,
       documento_firmado,
-      campos_formulario: this.normalizarCamposFormularioF03(pastor.campos_formulario),
+      pastor_nombre: elegirTexto(
+        pastor.pastor_nombre,
+        campos_pastor_norm?.pastor_nombre,
+        b_pastor?.iglesia?.pastor_nombre,
+      ),
+      pastor_correo: elegirTexto(
+        pastor.pastor_correo,
+        campos_pastor_norm?.pastor_correo,
+        b_pastor?.iglesia?.pastor_correo,
+      ),
+      pastor_celular: elegirTexto(
+        pastor.pastor_celular,
+        campos_pastor_norm?.pastor_celular,
+        b_pastor?.iglesia?.pastor_telefono,
+      ),
+      iglesia_nombre: elegirTexto(
+        pastor.iglesia_nombre,
+        campos_pastor_norm?.iglesia_nombre,
+        b_pastor?.iglesia?.nombre,
+      ),
+      iglesia_direccion: elegirTexto(
+        pastor.iglesia_direccion,
+        campos_pastor_norm?.iglesia_direccion,
+        b_pastor?.iglesia?.direccion,
+      ),
+      campos_formulario: campos_pastor_norm,
     });
   }
 
@@ -1562,12 +1619,20 @@ export class EvaluacionesServicio {
 
       const campos_ev = this.normalizarCamposFormularioF03(ev_pastor?.campos_formulario) || {};
       const documento_firmado = this.extraerMetadataDocumentoFirmadoF03(ev, ev_pastor);
+      const elegirTextoNomina = (...candidatos: Array<unknown>): string | null => {
+        for (const c of candidatos) {
+          if (typeof c === 'string' && c.trim() !== '') return c.trim();
+        }
+        return null;
+      };
       const es_placeholder_autogenerado =
         ev.observaciones === 'Evaluación F-03 ministerial favorable por el pastor local.' &&
         campos_ev.convalidado !== true;
       const es_observado = ev.estado === EstadoEvaluacion.OBSERVADO;
+      const es_borrador = ev.estado === EstadoEvaluacion.BORRADOR;
       const convalidado =
         es_observado ||
+        es_borrador ||
         campos_ev.convalidado === false ||
         es_placeholder_autogenerado
           ? false
@@ -1582,16 +1647,38 @@ export class EvaluacionesServicio {
         puntaje: ev.puntaje !== null && ev.puntaje !== undefined ? Number(ev.puntaje) : null,
         estado: es_observado
           ? EstadoEvaluacion.OBSERVADO
-          : convalidado
-            ? 'completada'
-            : 'en_revision',
+          : es_borrador
+            ? EstadoEvaluacion.BORRADOR
+            : convalidado
+              ? 'completada'
+              : 'en_revision',
         convalidado,
         observaciones: ev.observaciones || null,
-        iglesia_nombre: ev_pastor?.iglesia_nombre || iglesia_nombre,
-        iglesia_direccion: ev_pastor?.iglesia_direccion || iglesia_direccion,
-        pastor_nombre: ev_pastor?.pastor_nombre || pastor_nombre,
-        pastor_correo: ev_pastor?.pastor_correo || pastor_correo,
-        pastor_celular: ev_pastor?.pastor_celular || pastor_celular,
+        iglesia_nombre: elegirTextoNomina(
+          ev_pastor?.iglesia_nombre,
+          campos_ev.iglesia_nombre,
+          iglesia_nombre,
+        ),
+        iglesia_direccion: elegirTextoNomina(
+          ev_pastor?.iglesia_direccion,
+          campos_ev.iglesia_direccion,
+          iglesia_direccion,
+        ),
+        pastor_nombre: elegirTextoNomina(
+          ev_pastor?.pastor_nombre,
+          campos_ev.pastor_nombre,
+          pastor_nombre,
+        ),
+        pastor_correo: elegirTextoNomina(
+          ev_pastor?.pastor_correo,
+          campos_ev.pastor_correo,
+          pastor_correo,
+        ),
+        pastor_celular: elegirTextoNomina(
+          ev_pastor?.pastor_celular,
+          campos_ev.pastor_celular,
+          pastor_celular,
+        ),
         campos_formulario: this.normalizarCamposFormularioF03(ev_pastor?.campos_formulario),
         archivo_pdf: documento_firmado?.url || ev.archivo_pdf || null,
         documento_firmado,

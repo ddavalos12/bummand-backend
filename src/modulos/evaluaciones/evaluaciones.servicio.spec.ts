@@ -1098,7 +1098,7 @@ describe('EvaluacionesServicio', () => {
       expect(resultado.detalles[0].estado).toBe(EstadoEvaluacion.EN_REVISION_ADMINISTRACION);
     });
 
-    it('guarda EN_REVISION_ADMINISTRACION en registrarFormularioF03 sin convalidación y bloquea reenvíos duplicados con ConflictException (409)', async () => {
+    it('guarda EN_REVISION_ADMINISTRACION en registrarFormularioF03 sin convalidación, permite actualizar antes de convalidar y bloquea con ConflictException (409) cuando ya está COMPLETADO o convalidado', async () => {
       becario_repo.findOne.mockResolvedValue({ id: 8, usuario_id: 25 });
       periodo_repo.findOne.mockResolvedValue({ id: 2, estado: EstadoPeriodo.ABIERTO });
       modulo_repo.find.mockResolvedValue([{ id: 1, orden: 1 }]);
@@ -1123,15 +1123,20 @@ describe('EvaluacionesServicio', () => {
         becario_id: 8,
         modulo_id: 1,
         periodo_id: 2,
-        estado: EstadoEvaluacion.EN_REVISION_ADMINISTRACION,
+        estado: EstadoEvaluacion.COMPLETADO,
       });
       await expect(
-        servicio.registrarFormularioF03(0, {
-          becario_id: 8,
-          pastor_nombre: 'Pastor Local',
-          iglesia_nombre: 'Iglesia Central',
-          convalidado: false,
-        } as any),
+        servicio.registrarFormularioF03(
+          0,
+          {
+            becario_id: 8,
+            pastor_nombre: 'Pastor Local',
+            iglesia_nombre: 'Iglesia Central',
+            convalidado: false,
+          } as any,
+          true,
+          { id: 25, rol: Rol.BECARIO } as any,
+        ),
       ).rejects.toThrow(ConflictException);
     });
 
@@ -2223,6 +2228,277 @@ describe('EvaluacionesServicio', () => {
       expect(nomina_web[0].campos_formulario?.declara_aceptada).toBe(true);
       expect(nomina_web[0].campos_formulario?.declara_conforme).toBe(true);
       expect(nomina_web[0].campos_formulario?.conviccion_llamado).toBe('Firme vocación pastoral.');
+    });
+
+    it('mantiene BORRADOR al guardar con estado borrador, permite actualizar datos del pastor y respuestas 5..13 antes de enviar a en_revision y prevalece sobre becario.iglesia', async () => {
+      const becario_daniel = {
+        id: 2,
+        usuario_id: 33,
+        nombre: 'Daniel Davalos Quiñonez',
+        ci: '9107373',
+        usuario: { id: 33, nombre: 'Daniel Davalos Quiñonez' },
+        iglesia: {
+          nombre: 'IGLESIA METODISTA MONTE DE HOREB',
+          direccion: 'Dirección catálogo',
+          pastor_nombre: 'Julio Llanquichoque',
+          pastor_correo: 'pastor.julio.llanquichoque@diaconia.bo',
+          pastor_telefono: '71209902',
+        },
+        supervisor: null,
+      };
+      const becario_usuario: Usuario = {
+        id: 33,
+        nombre: 'Daniel Davalos Quiñonez',
+        rol: Rol.BECARIO,
+      } as any;
+      const admin_usuario: Usuario = {
+        id: 1,
+        nombre: 'Admin Central',
+        rol: Rol.ADMINISTRADOR,
+      } as any;
+
+      let ev_bd: any = null;
+      let pastor_bd: any = null;
+
+      becario_repo.find.mockResolvedValue([becario_daniel]);
+      becario_repo.findOne.mockResolvedValue(becario_daniel);
+      periodo_repo.find.mockResolvedValue([
+        { id: 2, nombre: 'Semestre II - 2026', estado: EstadoPeriodo.ABIERTO },
+      ]);
+      modulo_repo.find.mockResolvedValue([{ id: 1, orden: 1 }]);
+      evaluador_repo.findOne.mockResolvedValue({ id: 3, tipo: 'pastor' });
+      evaluacion_repo.findOne.mockImplementation(async () => ev_bd);
+      evaluacion_repo.find.mockImplementation(async () => (ev_bd ? [ev_bd] : []));
+      evaluacion_repo.create.mockImplementation((d: any) => ({ ...d, id: 13 }));
+      evaluacion_repo.save.mockImplementation(async (e: any) => {
+        ev_bd = { ...e, id: e.id || 13 };
+        return ev_bd;
+      });
+      evaluacion_pastor_repo.findOne.mockImplementation(async () => pastor_bd);
+      evaluacion_pastor_repo.find = jest
+        .fn()
+        .mockImplementation(async () => (pastor_bd ? [pastor_bd] : []));
+      evaluacion_pastor_repo.create.mockImplementation((d: any) => ({ ...d, id: 4 }));
+      evaluacion_pastor_repo.save.mockImplementation(async (p: any) => {
+        pastor_bd = { ...p, id: p.id || 4 };
+        return pastor_bd;
+      });
+
+      const borrador_1 = await servicio.registrarFormularioF03(
+        2,
+        {
+          becario_id: 2,
+          pastor_nombre: 'Julio Llanquichoque',
+          iglesia_nombre: 'IGLESIA METODISTA MONTE DE HOREB',
+          estado: 'borrador',
+          convalidado: false,
+          campos_formulario: { conviccion_llamado: '' },
+        },
+        true,
+        becario_usuario,
+      );
+
+      expect(ev_bd.estado).toBe(EstadoEvaluacion.BORRADOR);
+      expect((borrador_1 as any).estado).toBe(EstadoEvaluacion.BORRADOR);
+
+      const nomina_borrador = await servicio.obtenerNominaF03(admin_usuario);
+      expect(nomina_borrador[0].estado).toBe(EstadoEvaluacion.BORRADOR);
+      expect(nomina_borrador[0].convalidado).toBe(false);
+
+      // Actualización con datos reales del pastor y respuestas 5..13 aún en borrador
+      const borrador_2 = await servicio.registrarFormularioF03(
+        2,
+        {
+          becario_id: 2,
+          pastor_nombre: 'Juan Condori Calle',
+          pastor_correo: 'juanitocondoricalle@gmail.com',
+          pastor_celular: '73289059',
+          iglesia_nombre: 'IGLESIA METODISTA MONTE DE HOREB',
+          iglesia_direccion: 'Zona 16 de Julio, El Alto',
+          estado: 'borrador',
+          convalidado: false,
+          campos_formulario: {
+            conviccion_llamado: 'si con el compromiso de asesor de jóvenes',
+            fortalezas: 'buen Cristiano y humildad',
+            debilidades: 'no encuentro',
+          },
+        },
+        true,
+        becario_usuario,
+      );
+
+      expect(ev_bd.estado).toBe(EstadoEvaluacion.BORRADOR);
+      expect(borrador_2.pastor_nombre).toBe('Juan Condori Calle');
+      expect(borrador_2.campos_formulario?.conviccion_llamado).toBe(
+        'si con el compromiso de asesor de jóvenes',
+      );
+
+      // Envío final a en_revision
+      const enviado = await servicio.registrarFormularioF03(
+        2,
+        {
+          becario_id: 2,
+          pastor_nombre: 'Juan Condori Calle',
+          pastor_correo: 'juanitocondoricalle@gmail.com',
+          pastor_celular: '73289059',
+          iglesia_nombre: 'IGLESIA METODISTA MONTE DE HOREB',
+          iglesia_direccion: 'Zona 16 de Julio, El Alto',
+          estado: 'en_revision',
+          convalidado: false,
+          campos_formulario: {
+            declara_nombre: 'Juan Condori Calle',
+            declara_ci: '312309',
+            declara_conforme: true,
+          },
+        },
+        true,
+        becario_usuario,
+      );
+
+      expect(ev_bd.estado).toBe(EstadoEvaluacion.EN_REVISION_ADMINISTRACION);
+      expect((enviado as any).estado).toBe('en_revision');
+
+      // Verifica que evaluaciones_pastor prevalece sobre becario.iglesia en detalle y nómina
+      const detalle = await servicio.obtenerFormularioF03PorBecario(2);
+      expect(detalle.pastor_nombre).toBe('Juan Condori Calle');
+      expect(detalle.pastor_correo).toBe('juanitocondoricalle@gmail.com');
+      expect(detalle.pastor_celular).toBe('73289059');
+      expect(detalle.iglesia_direccion).toBe('Zona 16 de Julio, El Alto');
+
+      const nomina = await servicio.obtenerNominaF03(admin_usuario);
+      expect(nomina[0].pastor_nombre).toBe('Juan Condori Calle');
+      expect(nomina[0].pastor_correo).toBe('juanitocondoricalle@gmail.com');
+      expect(nomina[0].pastor_celular).toBe('73289059');
+      expect(nomina[0].iglesia_direccion).toBe('Zona 16 de Julio, El Alto');
+    });
+
+    it('permite al becario actualizar un F-03 en EN_REVISION_ADMINISTRACION sin convalidar (sin 409) preservando documento_firmado y bloquea con 409 cuando está COMPLETADO o convalidado', async () => {
+      const becario_usuario: Usuario = {
+        id: 33,
+        nombre: 'Daniel Davalos Quiñonez',
+        rol: Rol.BECARIO,
+      } as any;
+      const becario_daniel = {
+        id: 2,
+        usuario_id: 33,
+        nombre: 'Daniel Davalos Quiñonez',
+        ci: '9107373',
+      };
+
+      let ev_bd: any = {
+        id: 13,
+        becario_id: 2,
+        modulo_id: 1,
+        periodo_id: 2,
+        estado: EstadoEvaluacion.EN_REVISION_ADMINISTRACION,
+        observaciones: '',
+        archivo_pdf: 'https://pub-r2.dev/f03/daniel.pdf',
+      };
+      let pastor_bd: any = {
+        id: 4,
+        evaluacion_id: 13,
+        pastor_nombre: 'Julio Llanquichoque',
+        iglesia_nombre: 'IGLESIA METODISTA MONTE DE HOREB',
+        campos_formulario: {
+          convalidado: false,
+          conviccion_llamado: '',
+          documento_firmado_url: 'https://pub-r2.dev/f03/daniel.pdf',
+          documento_firmado_nombre: 'Formulario_F03_Daniel.pdf',
+        },
+      };
+
+      becario_repo.findOne.mockResolvedValue(becario_daniel);
+      periodo_repo.find.mockResolvedValue([
+        { id: 2, nombre: 'Semestre II - 2026', estado: EstadoPeriodo.ABIERTO },
+      ]);
+      modulo_repo.find.mockResolvedValue([{ id: 1, orden: 1 }]);
+      evaluacion_repo.findOne.mockImplementation(async () => ev_bd);
+      evaluacion_repo.save.mockImplementation(async (e: any) => {
+        ev_bd = { ...e };
+        return ev_bd;
+      });
+      evaluacion_pastor_repo.findOne.mockImplementation(async () => pastor_bd);
+      evaluacion_pastor_repo.save.mockImplementation(async (p: any) => {
+        pastor_bd = { ...p };
+        return pastor_bd;
+      });
+
+      const actualizado = await servicio.registrarFormularioF03(
+        2,
+        {
+          becario_id: 2,
+          pastor_nombre: 'Juan Condori Calle',
+          pastor_correo: 'juanitocondoricalle@gmail.com',
+          pastor_celular: '73289059',
+          iglesia_nombre: 'IGLESIA METODISTA MONTE DE HOREB',
+          iglesia_direccion: 'Zona 16 de Julio, El Alto',
+          estado: 'en_revision',
+          convalidado: false,
+          campos_formulario: {
+            conviccion_llamado: 'si con el compromiso de asesor de jóvenes',
+            opinion_general: 'buen servicio a la iglesia',
+          },
+        },
+        true,
+        becario_usuario,
+      );
+
+      expect(actualizado.pastor_nombre).toBe('Juan Condori Calle');
+      expect(actualizado.campos_formulario?.conviccion_llamado).toBe(
+        'si con el compromiso de asesor de jóvenes',
+      );
+      expect(actualizado.campos_formulario?.documento_firmado_url).toBe(
+        'https://pub-r2.dev/f03/daniel.pdf',
+      );
+      expect(ev_bd.estado).toBe(EstadoEvaluacion.EN_REVISION_ADMINISTRACION);
+
+      // Si llega un borrador sobre una evaluación ya EN_REVISION_ADMINISTRACION, no la degrada a BORRADOR
+      await servicio.registrarFormularioF03(
+        2,
+        {
+          becario_id: 2,
+          estado: 'borrador',
+          convalidado: false,
+          campos_formulario: { fortalezas: 'humildad' },
+        },
+        true,
+        becario_usuario,
+      );
+      expect(ev_bd.estado).toBe(EstadoEvaluacion.EN_REVISION_ADMINISTRACION);
+      expect(pastor_bd.campos_formulario?.fortalezas).toBe('humildad');
+
+      // Cuando ya está convalidada/COMPLETADO, sí bloquea con 409 Conflict
+      ev_bd.estado = EstadoEvaluacion.COMPLETADO;
+      await expect(
+        servicio.registrarFormularioF03(
+          2,
+          {
+            becario_id: 2,
+            pastor_nombre: 'Otro Pastor',
+            estado: 'en_revision',
+            convalidado: false,
+          },
+          true,
+          becario_usuario,
+        ),
+      ).rejects.toThrow(ConflictException);
+
+      // Incluso si el estado aún fuera EN_REVISION_ADMINISTRACION pero convalidado === true
+      ev_bd.estado = EstadoEvaluacion.EN_REVISION_ADMINISTRACION;
+      pastor_bd.campos_formulario = { ...pastor_bd.campos_formulario, convalidado: true };
+      await expect(
+        servicio.registrarFormularioF03(
+          2,
+          {
+            becario_id: 2,
+            pastor_nombre: 'Otro Pastor',
+            estado: 'borrador',
+            convalidado: false,
+          },
+          true,
+          becario_usuario,
+        ),
+      ).rejects.toThrow(ConflictException);
     });
   });
 });
