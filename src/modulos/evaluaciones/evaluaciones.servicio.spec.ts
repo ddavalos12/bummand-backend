@@ -4,6 +4,7 @@ import {
   ConflictException,
   ForbiddenException,
   InternalServerErrorException,
+  NotFoundException,
   ValidationPipe,
 } from '@nestjs/common';
 import { getRepositoryToken } from '@nestjs/typeorm';
@@ -15,7 +16,12 @@ import { Evaluador } from './entidades/evaluador.entidad';
 import { EvaluacionPastor } from './entidades/evaluacion-pastor.entidad';
 import { PreguntaBienestar } from './entidades/pregunta-bienestar.entidad';
 import { EntregaTareaLideres, EstadoEntregaTarea } from './entidades/entrega-tarea-lideres.entidad';
-import { DocumentoSemestralBecario } from '../becarios/entidades/documento-semestral-becario.entidad';
+import {
+  DocumentoSemestralBecario,
+  EstadoDocumentoSemestral,
+  TipoDocumentoSemestral,
+} from '../becarios/entidades/documento-semestral-becario.entidad';
+import { AlmacenamientoServicio } from '../almacenamiento/almacenamiento.servicio';
 import { ConfiguracionInstitucional } from '../becarios/entidades/configuracion-institucional.entidad';
 import { Becario } from '../becarios/entidades/becario.entidad';
 import { Rol, Usuario } from '../usuarios/entidades/usuario.entidad';
@@ -38,6 +44,7 @@ describe('EvaluacionesServicio', () => {
   let entrega_tarea_repo: any;
   let documento_semestral_repo: any;
   let configuracion_repo: any;
+  let almacenamiento_servicio: any;
 
   beforeEach(async () => {
     process.env.JWT_SECRET = 'test_jwt_secret_bumand';
@@ -46,6 +53,7 @@ describe('EvaluacionesServicio', () => {
       save: jest.fn().mockImplementation((datos) => Promise.resolve({ ...datos })),
       findOne: jest.fn(),
       find: jest.fn(),
+      delete: jest.fn().mockResolvedValue({ affected: 1 }),
     };
 
     modulo_repo = {
@@ -72,6 +80,7 @@ describe('EvaluacionesServicio', () => {
       findOne: jest.fn(),
       create: jest.fn().mockImplementation((d) => ({ ...d, id: 1 })),
       save: jest.fn().mockImplementation((d) => Promise.resolve({ ...d, id: d.id || 1 })),
+      delete: jest.fn().mockResolvedValue({ affected: 1 }),
     };
 
     pregunta_bienestar_repo = {
@@ -112,6 +121,11 @@ describe('EvaluacionesServicio', () => {
       }),
     };
 
+    almacenamiento_servicio = {
+      existeArchivoPorUrl: jest.fn().mockResolvedValue(true),
+      eliminarArchivoPorUrl: jest.fn().mockResolvedValue(true),
+    };
+
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         EvaluacionesServicio,
@@ -125,6 +139,7 @@ describe('EvaluacionesServicio', () => {
         { provide: getRepositoryToken(EntregaTareaLideres), useValue: entrega_tarea_repo },
         { provide: getRepositoryToken(DocumentoSemestralBecario), useValue: documento_semestral_repo },
         { provide: getRepositoryToken(ConfiguracionInstitucional), useValue: configuracion_repo },
+        { provide: AlmacenamientoServicio, useValue: almacenamiento_servicio },
       ],
     }).compile();
 
@@ -2499,6 +2514,354 @@ describe('EvaluacionesServicio', () => {
           becario_usuario,
         ),
       ).rejects.toThrow(ConflictException);
+    });
+  });
+
+  describe('Eliminación de documentos y reinicio seguro de evaluaciones (Admin)', () => {
+    it('incluye kardex_id, programacion_id y documentos[].id en obtenerPendientesAdministracion', async () => {
+      const mock_qb: any = {
+        leftJoinAndSelect: jest.fn().mockReturnThis(),
+        where: jest.fn().mockReturnThis(),
+        andWhere: jest.fn().mockReturnThis(),
+        orderBy: jest.fn().mockReturnThis(),
+        getMany: jest.fn().mockResolvedValue([
+          {
+            id: 501,
+            becario_id: 12,
+            periodo_id: 2,
+            modulo_id: 2,
+            estado: EstadoEvaluacion.EN_REVISION_ADMINISTRACION,
+            archivo_record_academico: 'https://pub-buman.r2.dev/academicos/kardex-12.pdf',
+            archivo_historial_academico: 'https://pub-buman.r2.dev/academicos/prog-12.pdf',
+            datos_formulario: {},
+          },
+        ]),
+      };
+      evaluacion_repo.createQueryBuilder = jest.fn().mockReturnValue(mock_qb);
+      documento_semestral_repo.find.mockResolvedValue([
+        {
+          id: 77,
+          becario_id: 12,
+          periodo_id: 2,
+          tipo_documento: TipoDocumentoSemestral.KARDEX,
+          url_archivo: 'https://pub-buman.r2.dev/academicos/kardex-12.pdf',
+          nombre_archivo: 'Kardex.pdf',
+          estado: EstadoDocumentoSemestral.EN_REVISION,
+        },
+        {
+          id: 78,
+          becario_id: 12,
+          periodo_id: 2,
+          tipo_documento: TipoDocumentoSemestral.PROGRAMACION_NUEVA,
+          url_archivo: 'https://pub-buman.r2.dev/academicos/prog-12.pdf',
+          nombre_archivo: 'Programacion.pdf',
+          estado: EstadoDocumentoSemestral.EN_REVISION,
+        },
+      ]);
+
+      const lista: any[] = await servicio.obtenerPendientesAdministracion(2);
+      expect(lista).toHaveLength(1);
+      expect(lista[0].kardex_id).toBe(77);
+      expect(lista[0].programacion_id).toBe(78);
+      expect(lista[0].record_academico_documento_id).toBe(77);
+      expect(lista[0].historial_academico_documento_id).toBe(78);
+      expect(lista[0].documentos).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ id: 77, tipo_documento: TipoDocumentoSemestral.KARDEX }),
+          expect.objectContaining({
+            id: 78,
+            tipo_documento: TipoDocumentoSemestral.PROGRAMACION_NUEVA,
+          }),
+        ]),
+      );
+    });
+
+    it('1) eliminarDocumentoAcademico: borra archivo en R2, elimina evaluacion si era el único doc sin promedio y lanza NotFoundException si no existe', async () => {
+      documento_semestral_repo.findOne.mockResolvedValueOnce(null);
+      await expect(servicio.eliminarDocumentoAcademico(999)).rejects.toThrow(
+        NotFoundException,
+      );
+
+      documento_semestral_repo.findOne.mockResolvedValueOnce({
+        id: 41,
+        becario_id: 5,
+        periodo_id: 2,
+        tipo_documento: TipoDocumentoSemestral.KARDEX,
+        url_archivo: 'https://pub-buman.r2.dev/academicos/kardex-unico.pdf',
+      });
+      documento_semestral_repo.find.mockResolvedValueOnce([]);
+      evaluacion_repo.findOne.mockResolvedValueOnce({
+        id: 201,
+        becario_id: 5,
+        periodo_id: 2,
+        modulo_id: 2,
+        estado: EstadoEvaluacion.EN_REVISION_ADMINISTRACION,
+        promedio_academico: null,
+        archivo_record_academico: 'https://pub-buman.r2.dev/academicos/kardex-unico.pdf',
+        archivo_historial_academico: null,
+        datos_formulario: {
+          archivo_record_academico: 'https://pub-buman.r2.dev/academicos/kardex-unico.pdf',
+        },
+      });
+
+      const res = await servicio.eliminarDocumentoAcademico(41);
+
+      expect(almacenamiento_servicio.eliminarArchivoPorUrl).toHaveBeenCalledWith(
+        'https://pub-buman.r2.dev/academicos/kardex-unico.pdf',
+      );
+      expect(documento_semestral_repo.delete).toHaveBeenCalledWith({ id: 41 });
+      expect(evaluacion_repo.delete).toHaveBeenCalledWith({ id: 201 });
+      expect(res.eliminado).toBe(true);
+      expect(res.evaluacion_eliminada).toBe(true);
+    });
+
+    it('1b) eliminarDocumentoAcademico: cuando queda el otro documento revierte a OBSERVADO, limpia campos y permite volver a subir sin 409', async () => {
+      const becario_usuario: Usuario = { id: 50, nombre: 'Becario', rol: Rol.BECARIO } as any;
+      let ev_bd: any = {
+        id: 202,
+        becario_id: 6,
+        periodo_id: 2,
+        modulo_id: 2,
+        estado: EstadoEvaluacion.EN_REVISION_ADMINISTRACION,
+        promedio_academico: 82,
+        archivo_record_academico: 'https://pub-buman.r2.dev/academicos/kardex-6.pdf',
+        archivo_historial_academico: 'https://pub-buman.r2.dev/academicos/prog-6.pdf',
+        datos_formulario: {
+          archivo_record_academico: 'https://pub-buman.r2.dev/academicos/kardex-6.pdf',
+          archivo_historial_academico: 'https://pub-buman.r2.dev/academicos/prog-6.pdf',
+          record_academico_nombre: 'kardex-6.pdf',
+          documentos: {
+            record_academico: { url: 'https://pub-buman.r2.dev/academicos/kardex-6.pdf' },
+            historial_academico: { url: 'https://pub-buman.r2.dev/academicos/prog-6.pdf' },
+          },
+        },
+      };
+
+      documento_semestral_repo.findOne.mockResolvedValueOnce({
+        id: 42,
+        becario_id: 6,
+        periodo_id: 2,
+        tipo_documento: TipoDocumentoSemestral.KARDEX,
+        url_archivo: 'https://pub-buman.r2.dev/academicos/kardex-6.pdf',
+      });
+      documento_semestral_repo.find.mockResolvedValueOnce([
+        {
+          id: 43,
+          becario_id: 6,
+          periodo_id: 2,
+          tipo_documento: TipoDocumentoSemestral.PROGRAMACION_NUEVA,
+          url_archivo: 'https://pub-buman.r2.dev/academicos/prog-6.pdf',
+        },
+      ]);
+      evaluacion_repo.findOne.mockImplementation(async () => ev_bd);
+      evaluacion_repo.save.mockImplementation(async (e: any) => {
+        ev_bd = { ...e };
+        return ev_bd;
+      });
+
+      const res = await servicio.eliminarDocumentoAcademico(42);
+
+      expect(almacenamiento_servicio.eliminarArchivoPorUrl).toHaveBeenCalledWith(
+        'https://pub-buman.r2.dev/academicos/kardex-6.pdf',
+      );
+      expect(res.evaluacion_eliminada).toBe(false);
+      expect(ev_bd.estado).toBe(EstadoEvaluacion.OBSERVADO);
+      expect(ev_bd.archivo_record_academico).toBeNull();
+      expect(ev_bd.archivo_historial_academico).toBe(
+        'https://pub-buman.r2.dev/academicos/prog-6.pdf',
+      );
+      expect(ev_bd.datos_formulario.documentos.record_academico).toBeUndefined();
+
+      // El becario puede volver a subir el mismo tipo de documento sin 409 Conflict
+      becario_repo.findOne.mockResolvedValue({ id: 6, usuario_id: 50 });
+      evaluador_repo.findOne.mockResolvedValue({ id: 1 });
+      const resubida = await servicio.subirDocumentoAcademico(
+        { periodo_id: 2, tipo_documento: 'record_academico' },
+        {
+          filename: 'kardex-nuevo.pdf',
+          originalname: 'Kardex_Nuevo.pdf',
+          url: 'https://pub-buman.r2.dev/academicos/kardex-nuevo.pdf',
+          size: 4096,
+        },
+        becario_usuario,
+      );
+      expect(resubida.archivo_record_academico).toBe(
+        'https://pub-buman.r2.dev/academicos/kardex-nuevo.pdf',
+      );
+      expect(resubida.estado).toBe(EstadoEvaluacion.EN_REVISION_ADMINISTRACION);
+    });
+
+    it('2) reiniciarEvaluacionAcademicaBecario: elimina todos los archivos en R2, filas de documentos y evaluacion Módulo 2', async () => {
+      becario_repo.findOne.mockResolvedValue({ id: 9, usuario_id: 99 });
+      periodo_repo.find.mockResolvedValue([
+        { id: 2, nombre: 'Semestre II - 2026', estado: EstadoPeriodo.ABIERTO },
+      ]);
+      documento_semestral_repo.find.mockResolvedValue([
+        {
+          id: 81,
+          becario_id: 9,
+          periodo_id: 2,
+          tipo_documento: TipoDocumentoSemestral.KARDEX,
+          url_archivo: 'https://pub-buman.r2.dev/academicos/rec-9.pdf',
+        },
+        {
+          id: 82,
+          becario_id: 9,
+          periodo_id: 2,
+          tipo_documento: TipoDocumentoSemestral.PROGRAMACION_NUEVA,
+          url_archivo: 'https://pub-buman.r2.dev/academicos/hist-9.pdf',
+        },
+      ]);
+      evaluacion_repo.findOne.mockResolvedValue({
+        id: 309,
+        becario_id: 9,
+        periodo_id: 2,
+        modulo_id: 2,
+        archivo_pdf: 'https://pub-buman.r2.dev/academicos/extra-9.pdf',
+        archivo_record_academico: 'https://pub-buman.r2.dev/academicos/rec-9.pdf',
+        archivo_historial_academico: 'https://pub-buman.r2.dev/academicos/hist-9.pdf',
+      });
+
+      const res = await servicio.reiniciarEvaluacionAcademicaBecario(9);
+
+      expect(almacenamiento_servicio.eliminarArchivoPorUrl).toHaveBeenCalledTimes(3);
+      expect(almacenamiento_servicio.eliminarArchivoPorUrl).toHaveBeenCalledWith(
+        'https://pub-buman.r2.dev/academicos/rec-9.pdf',
+      );
+      expect(almacenamiento_servicio.eliminarArchivoPorUrl).toHaveBeenCalledWith(
+        'https://pub-buman.r2.dev/academicos/hist-9.pdf',
+      );
+      expect(almacenamiento_servicio.eliminarArchivoPorUrl).toHaveBeenCalledWith(
+        'https://pub-buman.r2.dev/academicos/extra-9.pdf',
+      );
+      expect(documento_semestral_repo.delete).toHaveBeenCalledWith({
+        becario_id: 9,
+        periodo_id: 2,
+      });
+      expect(evaluacion_repo.delete).toHaveBeenCalledWith({ id: 309 });
+      expect(res.eliminado).toBe(true);
+      expect(res.documentos_eliminados).toBe(2);
+    });
+
+    it('3) eliminarDocumentoFirmadoF03: elimina el PDF en R2, limpia campos en evaluaciones y evaluaciones_pastor, revierte COMPLETADO a BORRADOR y permite resubir sin 409', async () => {
+      const becario_usuario: Usuario = { id: 70, nombre: 'Becario F03', rol: Rol.BECARIO } as any;
+      becario_repo.findOne.mockResolvedValue({ id: 14, usuario_id: 70 });
+      periodo_repo.find.mockResolvedValue([
+        { id: 2, nombre: 'Semestre II - 2026', estado: EstadoPeriodo.ABIERTO },
+      ]);
+
+      let ev_bd: any = {
+        id: 414,
+        becario_id: 14,
+        periodo_id: 2,
+        modulo_id: 1,
+        estado: EstadoEvaluacion.COMPLETADO,
+        archivo_pdf: 'https://pub-buman.r2.dev/f03/f03-14.pdf',
+        datos_formulario: {
+          documento_firmado_f03: {
+            url: 'https://pub-buman.r2.dev/f03/f03-14.pdf',
+            nombre: 'F03_Firmado.pdf',
+          },
+          otro_dato: 'preservado',
+        },
+      };
+      let pastor_bd: any = {
+        id: 514,
+        evaluacion_id: 414,
+        pastor_nombre: 'Pr. Mateo',
+        iglesia_nombre: 'Iglesia Vida',
+        campos_formulario: {
+          convalidado: true,
+          fortalezas: 'Fiel en servicio',
+          documento_firmado_url: 'https://pub-buman.r2.dev/f03/f03-14.pdf',
+          documento_firmado_nombre: 'F03_Firmado.pdf',
+          documento_firmado_mime: 'application/pdf',
+          documento_firmado_tamano: '120 KB',
+          documento_firmado_fecha: '2026-10-01T10:00:00Z',
+        },
+      };
+
+      evaluacion_repo.findOne.mockImplementation(async () => ev_bd);
+      evaluacion_repo.save.mockImplementation(async (e: any) => {
+        ev_bd = { ...e };
+        return ev_bd;
+      });
+      evaluacion_pastor_repo.findOne.mockImplementation(async () => pastor_bd);
+      evaluacion_pastor_repo.save.mockImplementation(async (p: any) => {
+        pastor_bd = { ...p };
+        return pastor_bd;
+      });
+
+      const res = await servicio.eliminarDocumentoFirmadoF03(14);
+
+      expect(almacenamiento_servicio.eliminarArchivoPorUrl).toHaveBeenCalledWith(
+        'https://pub-buman.r2.dev/f03/f03-14.pdf',
+      );
+      expect(res.eliminado).toBe(true);
+      expect(ev_bd.archivo_pdf).toBeNull();
+      expect(ev_bd.estado).toBe(EstadoEvaluacion.BORRADOR);
+      expect(ev_bd.datos_formulario.documento_firmado_f03).toBeUndefined();
+      expect(ev_bd.datos_formulario.otro_dato).toBe('preservado');
+      expect(pastor_bd.campos_formulario.convalidado).toBe(false);
+      expect(pastor_bd.campos_formulario.documento_firmado_url).toBeUndefined();
+      expect(pastor_bd.campos_formulario.documento_firmado_nombre).toBeUndefined();
+      expect(pastor_bd.campos_formulario.documento_firmado_mime).toBeUndefined();
+      expect(pastor_bd.campos_formulario.documento_firmado_tamano).toBeUndefined();
+      expect(pastor_bd.campos_formulario.documento_firmado_fecha).toBeUndefined();
+      expect(pastor_bd.campos_formulario.fortalezas).toBe('Fiel en servicio');
+
+      // El becario puede volver a subir el PDF firmado sin 409
+      evaluador_repo.findOne.mockResolvedValue({ id: 1 });
+      const nueva_subida = await servicio.subirDocumentoFirmadoF03(
+        { periodo_id: 2 },
+        {
+          filename: 'f03-nuevo.pdf',
+          originalname: 'F03_Nuevo.pdf',
+          mimetype: 'application/pdf',
+          url: 'https://pub-buman.r2.dev/f03/f03-nuevo.pdf',
+          size: 2048,
+        },
+        becario_usuario,
+      );
+      expect(nueva_subida.exito).toBe(true);
+      expect(nueva_subida.archivo_pdf).toBe('https://pub-buman.r2.dev/f03/f03-nuevo.pdf');
+    });
+
+    it('4) reiniciarEvaluacionF03Becario: elimina archivo en R2, evaluaciones_pastor y evaluaciones Módulo 1', async () => {
+      becario_repo.findOne.mockResolvedValue({ id: 15, usuario_id: 75 });
+      periodo_repo.find.mockResolvedValue([
+        { id: 2, nombre: 'Semestre II - 2026', estado: EstadoPeriodo.ABIERTO },
+      ]);
+      evaluacion_repo.findOne.mockResolvedValue({
+        id: 415,
+        becario_id: 15,
+        periodo_id: 2,
+        modulo_id: 1,
+        archivo_pdf: 'https://pub-buman.r2.dev/f03/f03-15.pdf',
+        datos_formulario: {
+          documento_firmado_f03: { url: 'https://pub-buman.r2.dev/f03/f03-15.pdf' },
+        },
+      });
+      evaluacion_pastor_repo.findOne.mockResolvedValue({
+        id: 515,
+        evaluacion_id: 415,
+        campos_formulario: {
+          documento_firmado_url: 'https://pub-buman.r2.dev/f03/f03-15.pdf',
+        },
+      });
+
+      const res = await servicio.reiniciarEvaluacionF03Becario(15);
+
+      expect(almacenamiento_servicio.eliminarArchivoPorUrl).toHaveBeenCalledTimes(1);
+      expect(almacenamiento_servicio.eliminarArchivoPorUrl).toHaveBeenCalledWith(
+        'https://pub-buman.r2.dev/f03/f03-15.pdf',
+      );
+      expect(evaluacion_pastor_repo.delete).toHaveBeenCalledWith({
+        evaluacion_id: 415,
+      });
+      expect(evaluacion_repo.delete).toHaveBeenCalledWith({ id: 415 });
+      expect(res.eliminado).toBe(true);
+      expect(res.evaluacion_eliminada).toBe(true);
     });
   });
 });

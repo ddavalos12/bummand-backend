@@ -2801,6 +2801,8 @@ export class EvaluacionesServicio {
         archivo_historial_academico: url_historial,
         record_academico_nombre: nombre_record,
         historial_academico_nombre: nombre_historial,
+        kardex_id: doc_kardex?.id ?? null,
+        programacion_id: doc_historial?.id ?? null,
       };
 
       return Object.assign(ev, {
@@ -2808,6 +2810,19 @@ export class EvaluacionesServicio {
         supervisor_nombre,
         materias_reprobadas,
         puntaje_oficial_20,
+        kardex_id: doc_kardex?.id ?? null,
+        programacion_id: doc_historial?.id ?? null,
+        record_academico_documento_id: doc_kardex?.id ?? null,
+        historial_academico_documento_id: doc_historial?.id ?? null,
+        documentos: docs_periodo.map((d) => ({
+          id: d.id,
+          tipo_documento: d.tipo_documento,
+          url_archivo: d.url_archivo,
+          nombre_archivo: d.nombre_archivo,
+          tamano_archivo: d.tamano_archivo ?? null,
+          estado: d.estado,
+          created_at: d.created_at,
+        })),
         record_academico: url_record,
         historial_academico: url_historial,
         record_academico_nombre: nombre_record,
@@ -5416,6 +5431,450 @@ export class EvaluacionesServicio {
       historial_academico: guardada.archivo_historial_academico,
     });
     return guardada;
+  }
+
+  async eliminarDocumentoAcademico(documento_id: number): Promise<{
+    eliminado: boolean;
+    documento_id: number;
+    becario_id: number;
+    periodo_id: number;
+    tipo_documento: TipoDocumentoSemestral;
+    archivo_eliminado: boolean;
+    evaluacion_eliminada: boolean;
+    estado_evaluacion: EstadoEvaluacion | null;
+    mensaje: string;
+  }> {
+    if (!this.documento_semestral_repo) {
+      throw new InternalServerErrorException(
+        'Repositorio de documentos semestrales no disponible',
+      );
+    }
+
+    const documento = await this.documento_semestral_repo.findOne({
+      where: { id: documento_id },
+    });
+
+    if (!documento) {
+      throw new NotFoundException(
+        `No se encontró el documento académico con ID ${documento_id}`,
+      );
+    }
+
+    const archivo_eliminado =
+      (await this.almacenamiento_servicio?.eliminarArchivoPorUrl(
+        documento.url_archivo,
+      )) ?? false;
+
+    await this.documento_semestral_repo.delete({ id: documento.id });
+
+    const documentos_restantes = await this.documento_semestral_repo.find({
+      where: {
+        becario_id: documento.becario_id,
+        periodo_id: documento.periodo_id,
+      },
+    });
+
+    const evaluacion = await this.evaluacion_repo.findOne({
+      where: {
+        becario_id: documento.becario_id,
+        periodo_id: documento.periodo_id,
+        modulo_id: 2,
+      },
+    });
+
+    let evaluacion_eliminada = false;
+    let estado_evaluacion: EstadoEvaluacion | null = null;
+
+    if (evaluacion) {
+      const datos_form: Record<string, any> = {
+        ...((evaluacion.datos_formulario as Record<string, any>) || {}),
+      };
+      const docs_obj: Record<string, any> =
+        datos_form.documentos && typeof datos_form.documentos === 'object'
+          ? { ...datos_form.documentos }
+          : {};
+      const resubidos_obj: Record<string, any> =
+        datos_form.documentos_resubidos_en_observacion &&
+        typeof datos_form.documentos_resubidos_en_observacion === 'object'
+          ? { ...datos_form.documentos_resubidos_en_observacion }
+          : {};
+
+      if (documento.tipo_documento === TipoDocumentoSemestral.KARDEX) {
+        evaluacion.archivo_record_academico = null;
+        if (evaluacion.archivo_pdf === documento.url_archivo) {
+          evaluacion.archivo_pdf = null as unknown as string;
+        }
+        datos_form.archivo_record_academico = null;
+        datos_form.record_academico_nombre = '';
+        delete datos_form.record_academico;
+        delete datos_form.archivo_kardex_url;
+        delete datos_form.nombre_kardex;
+        delete datos_form.kardex_id;
+        delete docs_obj.record_academico;
+        delete docs_obj.kardex_url;
+        delete docs_obj.kardex_nombre;
+        delete docs_obj.tamano_kardex;
+        delete resubidos_obj.record_academico;
+      } else if (
+        documento.tipo_documento === TipoDocumentoSemestral.PROGRAMACION_NUEVA
+      ) {
+        evaluacion.archivo_historial_academico = null;
+        if (evaluacion.archivo_pdf === documento.url_archivo) {
+          evaluacion.archivo_pdf = null as unknown as string;
+        }
+        datos_form.archivo_historial_academico = null;
+        datos_form.historial_academico_nombre = '';
+        delete datos_form.historial_academico;
+        delete datos_form.archivo_programacion_url;
+        delete datos_form.nombre_programacion;
+        delete datos_form.programacion_id;
+        delete docs_obj.historial_academico;
+        delete docs_obj.programacion_url;
+        delete docs_obj.programacion_nombre;
+        delete docs_obj.tamano_programacion;
+        delete resubidos_obj.historial_academico;
+      } else if (
+        documento.tipo_documento === TipoDocumentoSemestral.CARNET_IDENTIDAD
+      ) {
+        delete docs_obj.carnet_renovado_url;
+        delete docs_obj.carnet_renovado_nombre;
+        delete docs_obj.carnet_url;
+        delete docs_obj.carnet_nombre;
+        delete docs_obj.tamano_carnet;
+      } else if (evaluacion.archivo_pdf === documento.url_archivo) {
+        evaluacion.archivo_pdf = null as unknown as string;
+      }
+
+      const queda_otro_documento =
+        (documentos_restantes || []).length > 0 ||
+        Boolean(evaluacion.archivo_record_academico) ||
+        Boolean(evaluacion.archivo_historial_academico);
+      const promedio_num =
+        evaluacion.promedio_academico !== null &&
+        evaluacion.promedio_academico !== undefined
+          ? Number(evaluacion.promedio_academico)
+          : 0;
+      const tiene_promedio_real =
+        Number.isFinite(promedio_num) && promedio_num > 0;
+      const esta_completado =
+        evaluacion.estado === EstadoEvaluacion.COMPLETADO;
+
+      if (!queda_otro_documento && !tiene_promedio_real && !esta_completado) {
+        await this.evaluacion_repo.delete({ id: evaluacion.id });
+        evaluacion_eliminada = true;
+        estado_evaluacion = null;
+      } else {
+        datos_form.documentos = docs_obj;
+        datos_form.reapertura_por_observacion = true;
+        datos_form.promedio_actualizado_en_observacion = false;
+        datos_form.documentos_resubidos_en_observacion = resubidos_obj;
+        evaluacion.datos_formulario = datos_form;
+        evaluacion.estado = EstadoEvaluacion.OBSERVADO;
+        evaluacion.observaciones =
+          'Documento académico eliminado por Administración. Puedes volver a subir el archivo correspondiente.';
+        await this.evaluacion_repo.save(evaluacion);
+        estado_evaluacion = evaluacion.estado;
+      }
+    }
+
+    this.tiempo_real_gateway?.notificarEvaluacion({
+      accion: 'academica_documento_eliminado',
+      modulo_id: 2,
+      becario_id: documento.becario_id,
+      periodo_id: documento.periodo_id,
+      documento_id: documento.id,
+      tipo_documento: documento.tipo_documento,
+      evaluacion_eliminada,
+    });
+
+    return {
+      eliminado: true,
+      documento_id: documento.id,
+      becario_id: documento.becario_id,
+      periodo_id: documento.periodo_id,
+      tipo_documento: documento.tipo_documento,
+      archivo_eliminado,
+      evaluacion_eliminada,
+      estado_evaluacion,
+      mensaje: evaluacion_eliminada
+        ? 'Documento académico eliminado y expediente reiniciado correctamente.'
+        : 'Documento académico eliminado correctamente. El becario quedó habilitado para volver a subirlo.',
+    };
+  }
+
+  async reiniciarEvaluacionAcademicaBecario(
+    becario_id_entrada: number,
+    periodo_id?: number,
+  ): Promise<{
+    eliminado: boolean;
+    becario_id: number;
+    periodo_id: number;
+    documentos_eliminados: number;
+    evaluacion_eliminada: boolean;
+    mensaje: string;
+  }> {
+    const becario_id = await this.resolverBecarioIdParaConsulta(
+      becario_id_entrada,
+    );
+    const periodo_id_real = await this.resolverPeriodoIdReal(
+      periodo_id,
+      !periodo_id,
+    );
+
+    const documentos = this.documento_semestral_repo
+      ? await this.documento_semestral_repo.find({
+          where: { becario_id, periodo_id: periodo_id_real },
+        })
+      : [];
+
+    const evaluacion = await this.evaluacion_repo.findOne({
+      where: { becario_id, periodo_id: periodo_id_real, modulo_id: 2 },
+    });
+
+    const urls_a_eliminar = new Set<string>();
+    for (const doc of documentos || []) {
+      if (doc.url_archivo && doc.url_archivo.trim()) {
+        urls_a_eliminar.add(doc.url_archivo.trim());
+      }
+    }
+
+    if (evaluacion) {
+      const datos_form = (evaluacion.datos_formulario || {}) as Record<
+        string,
+        any
+      >;
+      const candidatas = [
+        evaluacion.archivo_record_academico,
+        evaluacion.archivo_historial_academico,
+        evaluacion.archivo_pdf,
+        datos_form.archivo_record_academico,
+        datos_form.archivo_historial_academico,
+        datos_form.documentos?.record_academico?.url,
+        datos_form.documentos?.historial_academico?.url,
+        datos_form.documentos?.kardex_url,
+        datos_form.documentos?.programacion_url,
+        datos_form.documentos?.carnet_renovado_url,
+      ];
+      for (const candidata of candidatas) {
+        if (typeof candidata === 'string' && candidata.trim()) {
+          urls_a_eliminar.add(candidata.trim());
+        }
+      }
+    }
+
+    for (const url of urls_a_eliminar) {
+      await this.almacenamiento_servicio?.eliminarArchivoPorUrl(url);
+    }
+
+    const documentos_eliminados = (documentos || []).length;
+    if (this.documento_semestral_repo && documentos_eliminados > 0) {
+      await this.documento_semestral_repo.delete({
+        becario_id,
+        periodo_id: periodo_id_real,
+      });
+    }
+
+    let evaluacion_eliminada = false;
+    if (evaluacion) {
+      await this.evaluacion_repo.delete({ id: evaluacion.id });
+      evaluacion_eliminada = true;
+    }
+
+    this.tiempo_real_gateway?.notificarEvaluacion({
+      accion: 'academica_reiniciada',
+      modulo_id: 2,
+      becario_id,
+      periodo_id: periodo_id_real,
+      documentos_eliminados,
+      evaluacion_eliminada,
+    });
+
+    return {
+      eliminado: true,
+      becario_id,
+      periodo_id: periodo_id_real,
+      documentos_eliminados,
+      evaluacion_eliminada,
+      mensaje: `Evaluación académica del becario reiniciada correctamente (${documentos_eliminados} documento(s) eliminado(s)).`,
+    };
+  }
+
+  async eliminarDocumentoFirmadoF03(
+    becario_id_entrada: number,
+    periodo_id?: number,
+  ): Promise<{
+    eliminado: boolean;
+    becario_id: number;
+    periodo_id: number;
+    archivo_eliminado: boolean;
+    mensaje: string;
+  }> {
+    const becario_id = await this.resolverBecarioIdParaConsulta(
+      becario_id_entrada,
+    );
+    const periodo_id_real = await this.resolverPeriodoIdReal(
+      periodo_id,
+      !periodo_id,
+    );
+
+    const evaluacion = await this.evaluacion_repo.findOne({
+      where: { becario_id, periodo_id: periodo_id_real, modulo_id: 1 },
+    });
+
+    const detalle_pastor =
+      evaluacion && this.evaluacion_pastor_repo
+        ? await this.evaluacion_pastor_repo.findOne({
+            where: { evaluacion_id: evaluacion.id },
+          })
+        : null;
+
+    const urls_a_eliminar = new Set<string>();
+    const datos_form = (evaluacion?.datos_formulario || {}) as Record<
+      string,
+      any
+    >;
+    const candidatas = [
+      evaluacion?.archivo_pdf,
+      datos_form?.documento_firmado_f03?.url,
+      detalle_pastor?.campos_formulario?.documento_firmado_url,
+    ];
+    for (const candidata of candidatas) {
+      if (typeof candidata === 'string' && candidata.trim()) {
+        urls_a_eliminar.add(candidata.trim());
+      }
+    }
+
+    let archivo_eliminado = false;
+    for (const url of urls_a_eliminar) {
+      const borrado =
+        (await this.almacenamiento_servicio?.eliminarArchivoPorUrl(url)) ??
+        false;
+      if (borrado) {
+        archivo_eliminado = true;
+      }
+    }
+
+    if (detalle_pastor && this.evaluacion_pastor_repo) {
+      const campos_limpios: Record<string, any> = {
+        ...((detalle_pastor.campos_formulario as Record<string, any>) || {}),
+      };
+      delete campos_limpios.documento_firmado_url;
+      delete campos_limpios.documento_firmado_nombre;
+      delete campos_limpios.documento_firmado_mime;
+      delete campos_limpios.documento_firmado_tamano;
+      delete campos_limpios.documento_firmado_fecha;
+      campos_limpios.convalidado = false;
+      detalle_pastor.campos_formulario = campos_limpios;
+      await this.evaluacion_pastor_repo.save(detalle_pastor);
+    }
+
+    if (evaluacion) {
+      evaluacion.archivo_pdf = null as unknown as string;
+      const nuevos_datos: Record<string, any> = {
+        ...((evaluacion.datos_formulario as Record<string, any>) || {}),
+      };
+      delete nuevos_datos.documento_firmado_f03;
+      evaluacion.datos_formulario = nuevos_datos;
+      if (evaluacion.estado === EstadoEvaluacion.COMPLETADO) {
+        evaluacion.estado = EstadoEvaluacion.BORRADOR;
+      }
+      await this.evaluacion_repo.save(evaluacion);
+    }
+
+    this.tiempo_real_gateway?.notificarEvaluacion({
+      accion: 'f03_documento_firmado_eliminado',
+      modulo_id: 1,
+      becario_id,
+      periodo_id: periodo_id_real,
+      archivo_eliminado,
+    });
+
+    return {
+      eliminado: true,
+      becario_id,
+      periodo_id: periodo_id_real,
+      archivo_eliminado,
+      mensaje:
+        'Documento firmado F-03 eliminado correctamente. El becario quedó habilitado para volver a subirlo.',
+    };
+  }
+
+  async reiniciarEvaluacionF03Becario(
+    becario_id_entrada: number,
+    periodo_id?: number,
+  ): Promise<{
+    eliminado: boolean;
+    becario_id: number;
+    periodo_id: number;
+    evaluacion_eliminada: boolean;
+    mensaje: string;
+  }> {
+    const becario_id = await this.resolverBecarioIdParaConsulta(
+      becario_id_entrada,
+    );
+    const periodo_id_real = await this.resolverPeriodoIdReal(
+      periodo_id,
+      !periodo_id,
+    );
+
+    const evaluacion = await this.evaluacion_repo.findOne({
+      where: { becario_id, periodo_id: periodo_id_real, modulo_id: 1 },
+    });
+
+    const detalle_pastor =
+      evaluacion && this.evaluacion_pastor_repo
+        ? await this.evaluacion_pastor_repo.findOne({
+            where: { evaluacion_id: evaluacion.id },
+          })
+        : null;
+
+    const urls_a_eliminar = new Set<string>();
+    const datos_form = (evaluacion?.datos_formulario || {}) as Record<
+      string,
+      any
+    >;
+    const candidatas = [
+      evaluacion?.archivo_pdf,
+      datos_form?.documento_firmado_f03?.url,
+      detalle_pastor?.campos_formulario?.documento_firmado_url,
+    ];
+    for (const candidata of candidatas) {
+      if (typeof candidata === 'string' && candidata.trim()) {
+        urls_a_eliminar.add(candidata.trim());
+      }
+    }
+
+    for (const url of urls_a_eliminar) {
+      await this.almacenamiento_servicio?.eliminarArchivoPorUrl(url);
+    }
+
+    let evaluacion_eliminada = false;
+    if (evaluacion) {
+      if (this.evaluacion_pastor_repo) {
+        await this.evaluacion_pastor_repo.delete({
+          evaluacion_id: evaluacion.id,
+        });
+      }
+      await this.evaluacion_repo.delete({ id: evaluacion.id });
+      evaluacion_eliminada = true;
+    }
+
+    this.tiempo_real_gateway?.notificarEvaluacion({
+      accion: 'f03_reiniciada',
+      modulo_id: 1,
+      becario_id,
+      periodo_id: periodo_id_real,
+      evaluacion_eliminada,
+    });
+
+    return {
+      eliminado: true,
+      becario_id,
+      periodo_id: periodo_id_real,
+      evaluacion_eliminada,
+      mensaje:
+        'Evaluación pastoral F-03 reiniciada correctamente. El becario puede volver a completar y subir el formulario desde cero.',
+    };
   }
 
   async obtenerCatalogoTareasEscuelaLideres(): Promise<TareaCatalogoLideres[]> {

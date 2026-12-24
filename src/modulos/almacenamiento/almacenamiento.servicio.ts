@@ -7,6 +7,7 @@ import {
   Optional,
 } from '@nestjs/common';
 import {
+  DeleteObjectCommand,
   GetObjectCommand,
   HeadObjectCommand,
   PutObjectCommand,
@@ -458,6 +459,223 @@ export class AlmacenamientoServicio implements OnModuleInit {
     }
 
     return false;
+  }
+
+  private extraerClaveDesdeUrl(
+    url?: string | null,
+  ): { carpeta: string; nombre: string; clave: string } | null {
+    const url_limpia = (url || '').trim();
+    if (!url_limpia) {
+      return null;
+    }
+
+    const sin_query = url_limpia.split(/[?#]/)[0].trim();
+    if (!sin_query) {
+      return null;
+    }
+
+    let ruta_relativa = '';
+
+    if (sin_query.startsWith('http://') || sin_query.startsWith('https://')) {
+      const url_publica_r2 = (process.env.R2_PUBLIC_URL || '')
+        .trim()
+        .replace(/\/+$/, '');
+
+      if (url_publica_r2 && sin_query.startsWith(`${url_publica_r2}/`)) {
+        ruta_relativa = sin_query.slice(url_publica_r2.length + 1);
+      } else {
+        const indice_api_uploads = sin_query.indexOf('/api/uploads/');
+        const indice_uploads = sin_query.indexOf('/uploads/');
+        if (indice_api_uploads !== -1) {
+          ruta_relativa = sin_query.slice(
+            indice_api_uploads + '/api/uploads/'.length,
+          );
+        } else if (indice_uploads !== -1) {
+          ruta_relativa = sin_query.slice(indice_uploads + '/uploads/'.length);
+        } else {
+          try {
+            const url_parseada = new URL(sin_query);
+            const host = url_parseada.hostname.toLowerCase();
+            if (
+              host.endsWith('.r2.dev') ||
+              host.endsWith('.r2.cloudflarestorage.com')
+            ) {
+              ruta_relativa = url_parseada.pathname.replace(/^\/+/, '');
+            } else {
+              return null;
+            }
+          } catch {
+            return null;
+          }
+        }
+      }
+    } else if (sin_query.startsWith('/api/uploads/')) {
+      ruta_relativa = sin_query.slice('/api/uploads/'.length);
+    } else if (sin_query.startsWith('/uploads/')) {
+      ruta_relativa = sin_query.slice('/uploads/'.length);
+    } else {
+      ruta_relativa = sin_query.replace(/^\/+/, '');
+    }
+
+    const segmentos_crudos = ruta_relativa
+      .split('/')
+      .filter(Boolean)
+      .map((seg) => {
+        try {
+          return decodeURIComponent(seg);
+        } catch {
+          return seg;
+        }
+      });
+
+    if (segmentos_crudos.length < 2) {
+      return null;
+    }
+
+    let carpeta_cruda = segmentos_crudos[0];
+    let nombre_crudo = segmentos_crudos[1];
+
+    const nombre_bucket = (process.env.R2_BUCKET_NAME || '').trim();
+    if (
+      segmentos_crudos.length === 3 &&
+      nombre_bucket &&
+      segmentos_crudos[0] === nombre_bucket
+    ) {
+      carpeta_cruda = segmentos_crudos[1];
+      nombre_crudo = segmentos_crudos[2];
+    } else if (segmentos_crudos.length > 2) {
+      return null;
+    }
+
+    try {
+      const carpeta = this.sanitizarSegmento(carpeta_cruda);
+      const nombre = this.sanitizarSegmento(nombre_crudo);
+      return {
+        carpeta,
+        nombre,
+        clave: `${carpeta}/${nombre}`,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  async eliminarArchivoPorUrl(url?: string | null): Promise<boolean> {
+    const url_limpia = (url || '').trim();
+    if (!url_limpia) {
+      return false;
+    }
+
+    await this.asegurarRespaldoR2Cargado();
+
+    const extraido = this.extraerClaveDesdeUrl(url_limpia);
+    if (!extraido) {
+      this.registrador.warn(
+        `No se pudo extraer una clave de archivo válida para eliminar desde la URL: "${url_limpia}"`,
+      );
+      return false;
+    }
+
+    const modo = this.obtenerModoActual();
+
+    if (modo === 'r2') {
+      if (this.tieneCredencialesR2()) {
+        try {
+          const cliente = this.obtenerClienteR2();
+          const nombre_bucket = (process.env.R2_BUCKET_NAME || '').trim();
+          await cliente.send(
+            new DeleteObjectCommand({
+              Bucket: nombre_bucket,
+              Key: extraido.clave,
+            }),
+          );
+          return true;
+        } catch (error) {
+          this.registrador.warn(
+            `No se pudo eliminar el archivo ${extraido.clave} en Cloudflare R2 (${error instanceof Error ? error.message : 'error desconocido'}).`,
+          );
+          return false;
+        }
+      }
+      this.registrador.warn(
+        `STORAGE_MODE=r2 sin credenciales completas al intentar eliminar ${extraido.clave}; verificando almacenamiento local.`,
+      );
+    }
+
+    if (modo === 'supabase' && this.tieneCredencialesSupabase()) {
+      const {
+        url: url_supa,
+        clave_api,
+        bucket,
+      } = this.obtenerConfiguracionSupabase();
+      try {
+        const respuesta = await fetch(
+          `${url_supa}/storage/v1/object/${encodeURIComponent(bucket)}/${extraido.clave}`,
+          {
+            method: 'DELETE',
+            headers: {
+              apikey: clave_api,
+              Authorization: `Bearer ${clave_api}`,
+            },
+          },
+        );
+        if (respuesta.ok) {
+          return true;
+        }
+        this.registrador.warn(
+          `No se pudo eliminar el archivo ${extraido.clave} en Supabase Storage (HTTP ${respuesta.status}).`,
+        );
+        return false;
+      } catch (error) {
+        this.registrador.warn(
+          `Error al eliminar el archivo ${extraido.clave} en Supabase Storage (${error instanceof Error ? error.message : 'error desconocido'}).`,
+        );
+        return false;
+      }
+    }
+
+    const directorios_candidatos = Array.from(
+      new Set([
+        this.obtenerDirectorioBaseLocal(),
+        path.join(process.cwd(), 'uploads'),
+      ]),
+    );
+
+    let eliminado_local = false;
+    for (const directorio_base of directorios_candidatos) {
+      try {
+        const raiz_resuelta = path.resolve(directorio_base);
+        const ruta_archivo = path.resolve(
+          directorio_base,
+          extraido.carpeta,
+          extraido.nombre,
+        );
+
+        if (
+          !ruta_archivo.startsWith(`${raiz_resuelta}${path.sep}`) &&
+          ruta_archivo !== raiz_resuelta
+        ) {
+          continue;
+        }
+
+        if (fs.existsSync(ruta_archivo) && fs.statSync(ruta_archivo).isFile()) {
+          fs.unlinkSync(ruta_archivo);
+          eliminado_local = true;
+        }
+      } catch (error) {
+        this.registrador.warn(
+          `No se pudo eliminar el archivo local ${extraido.clave} (${error instanceof Error ? error.message : 'error desconocido'}).`,
+        );
+      }
+    }
+
+    if (!eliminado_local) {
+      this.registrador.warn(
+        `El archivo local ${extraido.clave} no existía en disco al intentar eliminarlo.`,
+      );
+    }
+
+    return eliminado_local;
   }
 
   private tieneCredencialesSupabase(): boolean {

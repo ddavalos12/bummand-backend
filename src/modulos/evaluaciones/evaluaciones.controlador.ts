@@ -281,6 +281,46 @@ export class EvaluacionesControlador {
     );
   }
 
+  @Roles(Rol.ADMINISTRADOR)
+  @Delete('academica/documento/:documentoId')
+  @ApiOperation({
+    summary: 'Eliminar un documento académico puntual y su archivo en R2/local',
+    description:
+      'Elimina el registro de documentos_semestrales_becarios y su archivo físico en Cloudflare R2 o disco local, limpiando las referencias en la evaluación Módulo 2 para permitir nueva subida.',
+  })
+  @ApiParam({ name: 'documentoId', description: 'ID del documento semestral', type: Number })
+  @ApiResponse({ status: 200, description: 'Documento académico eliminado correctamente.' })
+  @ApiResponse({ status: 404, description: 'Documento académico no encontrado.' })
+  eliminarDocumentoAcademico(
+    @Param('documentoId', ParseIntPipe) documento_id: number,
+  ) {
+    return this.evaluaciones_servicio.eliminarDocumentoAcademico(documento_id);
+  }
+
+  @Roles(Rol.ADMINISTRADOR)
+  @Delete('academica/becario/:becarioId')
+  @ApiOperation({
+    summary: 'Reiniciar por completo la Evaluación Académica (Módulo 2) de un becario',
+    description:
+      'Elimina todos los documentos académicos en R2/local, sus filas en documentos_semestrales_becarios y la evaluación del Módulo 2 en el periodo indicado (o activo).',
+  })
+  @ApiParam({ name: 'becarioId', description: 'ID del becario o usuario', type: Number })
+  @ApiQuery({ name: 'periodo_id', required: false, type: Number })
+  @ApiResponse({ status: 200, description: 'Evaluación académica reiniciada correctamente.' })
+  reiniciarEvaluacionAcademicaBecario(
+    @Param('becarioId', ParseIntPipe) becario_id: number,
+    @Query('periodo_id') periodo_id?: string,
+  ) {
+    const periodo_numerico =
+      periodo_id !== undefined && periodo_id !== '' && Number.isFinite(Number(periodo_id))
+        ? Number(periodo_id)
+        : undefined;
+    return this.evaluaciones_servicio.reiniciarEvaluacionAcademicaBecario(
+      becario_id,
+      periodo_numerico,
+    );
+  }
+
   @Roles(Rol.BECARIO, Rol.SUPERVISOR, Rol.ADMINISTRADOR)
   @Get('modulo-3/mi-qr')
   @ApiOperation({
@@ -852,6 +892,54 @@ export class EvaluacionesControlador {
     @UsuarioActual() usuario?: Usuario,
   ): Promise<EvaluacionPastor> {
     return this.evaluaciones_servicio.registrarFormularioF03(becario_id, { ...dto, becario_id }, true, usuario);
+  }
+
+  @Roles(Rol.ADMINISTRADOR)
+  @Delete('f03/becario/:becarioId/documento-firmado')
+  @ApiOperation({
+    summary: 'Eliminar únicamente el documento F-03 firmado y sellado (PDF/foto) en R2/local',
+    description:
+      'Borra el archivo firmado de Cloudflare R2/local y limpia las referencias en evaluaciones y evaluaciones_pastor, dejando al becario habilitado para volver a subirlo o editar.',
+  })
+  @ApiParam({ name: 'becarioId', description: 'ID del becario o usuario', type: Number })
+  @ApiQuery({ name: 'periodo_id', required: false, type: Number })
+  @ApiResponse({ status: 200, description: 'Documento firmado F-03 eliminado correctamente.' })
+  eliminarDocumentoFirmadoF03(
+    @Param('becarioId', ParseIntPipe) becario_id: number,
+    @Query('periodo_id') periodo_id?: string,
+  ) {
+    const periodo_numerico =
+      periodo_id !== undefined && periodo_id !== '' && Number.isFinite(Number(periodo_id))
+        ? Number(periodo_id)
+        : undefined;
+    return this.evaluaciones_servicio.eliminarDocumentoFirmadoF03(
+      becario_id,
+      periodo_numerico,
+    );
+  }
+
+  @Roles(Rol.ADMINISTRADOR)
+  @Delete('f03/becario/:becarioId')
+  @ApiOperation({
+    summary: 'Reiniciar por completo la Evaluación de Iglesia F-03 (Módulo 1) de un becario',
+    description:
+      'Elimina el documento firmado en R2/local, la fila en evaluaciones_pastor y la evaluación del Módulo 1 en el periodo indicado (o activo) para permitir envío desde cero.',
+  })
+  @ApiParam({ name: 'becarioId', description: 'ID del becario o usuario', type: Number })
+  @ApiQuery({ name: 'periodo_id', required: false, type: Number })
+  @ApiResponse({ status: 200, description: 'Evaluación F-03 reiniciada correctamente.' })
+  reiniciarEvaluacionF03Becario(
+    @Param('becarioId', ParseIntPipe) becario_id: number,
+    @Query('periodo_id') periodo_id?: string,
+  ) {
+    const periodo_numerico =
+      periodo_id !== undefined && periodo_id !== '' && Number.isFinite(Number(periodo_id))
+        ? Number(periodo_id)
+        : undefined;
+    return this.evaluaciones_servicio.reiniciarEvaluacionF03Becario(
+      becario_id,
+      periodo_numerico,
+    );
   }
 
   @Roles(Rol.BECARIO, Rol.SUPERVISOR, Rol.ADMINISTRADOR)

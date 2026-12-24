@@ -646,4 +646,114 @@ describe('AlmacenamientoServicio', () => {
       'GET',
     );
   });
+
+  describe('eliminarArchivoPorUrl', () => {
+    it('debe eliminar objetos en Cloudflare R2 desde URLs r2.dev, /api/uploads/, /uploads/ y rutas relativas', async () => {
+      process.env.STORAGE_MODE = 'r2';
+      process.env.R2_ENDPOINT = 'https://cuenta.r2.cloudflarestorage.com';
+      process.env.R2_ACCESS_KEY_ID = 'clave_r2';
+      process.env.R2_SECRET_ACCESS_KEY = 'secreto_r2';
+      process.env.R2_BUCKET_NAME = 'buman';
+      process.env.R2_PUBLIC_URL = 'https://pub-buman.r2.dev';
+
+      const servicio = new AlmacenamientoServicio();
+      const send_mock = jest.fn().mockResolvedValue({});
+      jest.spyOn(servicio as any, 'obtenerClienteR2').mockReturnValue({
+        send: send_mock,
+      });
+
+      const urls = [
+        'https://pub-buman.r2.dev/academicos/academico-1.pdf?v=123',
+        'https://pub-otro.r2.dev/f03/f03-firmado-2.pdf',
+        '/api/uploads/academicos/academico-3.pdf',
+        '/uploads/f03/f03-firmado-4.jpg',
+        'academicos/academico-5.pdf',
+      ];
+
+      for (const url of urls) {
+        const res = await servicio.eliminarArchivoPorUrl(url);
+        expect(res).toBe(true);
+      }
+
+      expect(send_mock).toHaveBeenCalledTimes(5);
+      expect(send_mock).toHaveBeenNthCalledWith(
+        1,
+        expect.objectContaining({
+          input: { Bucket: 'buman', Key: 'academicos/academico-1.pdf' },
+        }),
+      );
+      expect(send_mock).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({
+          input: { Bucket: 'buman', Key: 'f03/f03-firmado-2.pdf' },
+        }),
+      );
+      expect(send_mock).toHaveBeenNthCalledWith(
+        3,
+        expect.objectContaining({
+          input: { Bucket: 'buman', Key: 'academicos/academico-3.pdf' },
+        }),
+      );
+      expect(send_mock).toHaveBeenNthCalledWith(
+        4,
+        expect.objectContaining({
+          input: { Bucket: 'buman', Key: 'f03/f03-firmado-4.jpg' },
+        }),
+      );
+      expect(send_mock).toHaveBeenNthCalledWith(
+        5,
+        expect.objectContaining({
+          input: { Bucket: 'buman', Key: 'academicos/academico-5.pdf' },
+        }),
+      );
+    });
+
+    it('debe devolver false sin lanzar excepción si R2 falla o el archivo no existe en disco local', async () => {
+      process.env.STORAGE_MODE = 'r2';
+      process.env.R2_ENDPOINT = 'https://cuenta.r2.cloudflarestorage.com';
+      process.env.R2_ACCESS_KEY_ID = 'clave_r2';
+      process.env.R2_SECRET_ACCESS_KEY = 'secreto_r2';
+      process.env.R2_BUCKET_NAME = 'buman';
+
+      const servicio_r2 = new AlmacenamientoServicio();
+      jest.spyOn(servicio_r2 as any, 'obtenerClienteR2').mockReturnValue({
+        send: jest.fn().mockRejectedValue(new Error('NoSuchKey')),
+      });
+
+      await expect(
+        servicio_r2.eliminarArchivoPorUrl('https://pub-buman.r2.dev/f03/inexistente.pdf'),
+      ).resolves.toBe(false);
+      await expect(servicio_r2.eliminarArchivoPorUrl(null)).resolves.toBe(false);
+      await expect(servicio_r2.eliminarArchivoPorUrl('../secreto.pdf')).resolves.toBe(
+        false,
+      );
+
+      const dir_temp = fs.mkdtempSync(path.join(os.tmpdir(), 'bumand-del-local-'));
+      const cwd_spy = jest.spyOn(process, 'cwd').mockReturnValue(dir_temp);
+      process.env.STORAGE_MODE = 'local';
+
+      try {
+        const servicio_local = new AlmacenamientoServicio();
+        const guardado = await servicio_local.guardarArchivo(
+          {
+            originalname: 'kardex.pdf',
+            mimetype: 'application/pdf',
+            buffer: Buffer.from('%PDF-1.4'),
+          },
+          'academicos',
+          'academico',
+        );
+
+        await expect(
+          servicio_local.eliminarArchivoPorUrl(guardado.url),
+        ).resolves.toBe(true);
+        await expect(
+          servicio_local.eliminarArchivoPorUrl(guardado.url),
+        ).resolves.toBe(false);
+      } finally {
+        cwd_spy.mockRestore();
+        fs.rmSync(dir_temp, { recursive: true, force: true });
+      }
+    });
+  });
 });

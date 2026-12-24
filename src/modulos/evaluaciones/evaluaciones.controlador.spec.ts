@@ -5,7 +5,9 @@ import { EvaluacionesControlador } from './evaluaciones.controlador';
 import { EvaluacionesServicio } from './evaluaciones.servicio';
 import { AlmacenamientoServicio } from '../almacenamiento/almacenamiento.servicio';
 import { ES_PUBLICO_KEY } from '../autenticacion/publico.decorador';
+import { ROLES_KEY } from '../autenticacion/roles.decorador';
 import { RolesGuardia } from '../autenticacion/roles.guardia';
+import { Rol } from '../usuarios/entidades/usuario.entidad';
 
 describe('EvaluacionesControlador', () => {
   let controller: EvaluacionesControlador;
@@ -246,5 +248,55 @@ describe('EvaluacionesControlador', () => {
       usuario,
     );
     expect(guardar_archivo_mock).not.toHaveBeenCalled();
+  });
+
+  it('protege los 4 endpoints DELETE de reinicio/borrado exclusivamente con @Roles(Rol.ADMINISTRADOR) y delega al servicio', async () => {
+    const reflector = new Reflector();
+    const metodos = [
+      EvaluacionesControlador.prototype.eliminarDocumentoAcademico,
+      EvaluacionesControlador.prototype.reiniciarEvaluacionAcademicaBecario,
+      EvaluacionesControlador.prototype.eliminarDocumentoFirmadoF03,
+      EvaluacionesControlador.prototype.reiniciarEvaluacionF03Becario,
+    ];
+
+    for (const metodo of metodos) {
+      const roles = reflector.getAllAndOverride<Rol[]>(ROLES_KEY, [
+        metodo,
+        EvaluacionesControlador,
+      ]);
+      expect(roles).toEqual([Rol.ADMINISTRADOR]);
+    }
+
+    const servicio_delete_mock = {
+      eliminarDocumentoAcademico: jest.fn().mockResolvedValue({ eliminado: true }),
+      reiniciarEvaluacionAcademicaBecario: jest
+        .fn()
+        .mockResolvedValue({ eliminado: true, documentos_eliminados: 2 }),
+      eliminarDocumentoFirmadoF03: jest.fn().mockResolvedValue({ eliminado: true }),
+      reiniciarEvaluacionF03Becario: jest.fn().mockResolvedValue({ eliminado: true }),
+    };
+
+    const controlador_local = new EvaluacionesControlador(
+      servicio_delete_mock as any,
+    );
+
+    await controlador_local.eliminarDocumentoAcademico(55);
+    expect(servicio_delete_mock.eliminarDocumentoAcademico).toHaveBeenCalledWith(55);
+
+    await controlador_local.reiniciarEvaluacionAcademicaBecario(10, '2');
+    expect(
+      servicio_delete_mock.reiniciarEvaluacionAcademicaBecario,
+    ).toHaveBeenCalledWith(10, 2);
+
+    await controlador_local.eliminarDocumentoFirmadoF03(10, undefined);
+    expect(servicio_delete_mock.eliminarDocumentoFirmadoF03).toHaveBeenCalledWith(
+      10,
+      undefined,
+    );
+
+    await controlador_local.reiniciarEvaluacionF03Becario(10, '3');
+    expect(
+      servicio_delete_mock.reiniciarEvaluacionF03Becario,
+    ).toHaveBeenCalledWith(10, 3);
   });
 });
