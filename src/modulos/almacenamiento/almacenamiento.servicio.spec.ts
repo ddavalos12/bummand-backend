@@ -3,6 +3,8 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import type { DataSource } from 'typeorm';
+import type { Request, Response } from 'express';
+import { AlmacenamientoControlador } from './almacenamiento.controlador';
 import { AlmacenamientoServicio } from './almacenamiento.servicio';
 import {
   CLAVE_CONFIGURACION_R2_RESPALDO,
@@ -485,5 +487,163 @@ describe('AlmacenamientoServicio', () => {
     await Promise.all([p1, p2]);
     expect(query_concurrente).toHaveBeenCalledTimes(1);
     expect(servicio.obtenerModoActual()).toBe('r2');
+  });
+
+  it('debe inferir application/pdf e imágenes por extensión al guardar y leer cuando mimetype sea application/octet-stream o vacío', async () => {
+    process.env.STORAGE_MODE = 'r2';
+    process.env.R2_ENDPOINT = 'https://cuenta.r2.cloudflarestorage.com';
+    process.env.R2_ACCESS_KEY_ID = 'clave_r2';
+    process.env.R2_SECRET_ACCESS_KEY = 'secreto_r2';
+    process.env.R2_BUCKET_NAME = 'buman';
+    process.env.R2_PUBLIC_URL = 'https://pub-ejemplo.r2.dev';
+
+    const servicio = new AlmacenamientoServicio();
+    const send_mock = jest.fn().mockImplementation(async (comando: any) => {
+      if (comando?.constructor?.name === 'PutObjectCommand') {
+        return {};
+      }
+      if (comando?.constructor?.name === 'GetObjectCommand') {
+        return {
+          ContentType: 'application/octet-stream',
+          Body: {
+            transformToByteArray: async () => Uint8Array.from([37, 80, 68, 70]),
+          },
+        };
+      }
+      return {};
+    });
+    jest.spyOn(servicio as any, 'obtenerClienteR2').mockReturnValue({
+      send: send_mock,
+    });
+
+    const guardado_pdf = await servicio.guardarArchivo(
+      {
+        originalname: 'f03-firmado-daniel.pdf',
+        mimetype: 'application/octet-stream',
+        buffer: Buffer.from('%PDF-1.4'),
+      },
+      'f03',
+      'f03-firmado',
+    );
+
+    expect(send_mock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        input: expect.objectContaining({
+          Bucket: 'buman',
+          ContentType: 'application/pdf',
+        }),
+      }),
+    );
+
+    const recuperado_pdf = await servicio.obtenerArchivo(
+      'f03',
+      guardado_pdf.nombre_archivo,
+    );
+    expect(recuperado_pdf.tipo_contenido).toBe('application/pdf');
+
+    expect(
+      servicio.resolverTipoContenido('application/octet-stream', 'foto.jpg'),
+    ).toBe('image/jpeg');
+    expect(servicio.resolverTipoContenido('', 'captura.PNG')).toBe('image/png');
+    expect(
+      servicio.resolverTipoContenido('binary/octet-stream', 'evidencia.webp'),
+    ).toBe('image/webp');
+    expect(
+      servicio.resolverTipoContenido('application/pdf', 'sin-extension'),
+    ).toBe('application/pdf');
+  });
+
+  it('AlmacenamientoControlador debe responder CORS limpio sin conflicto con credentials, soportar OPTIONS e inferir application/pdf', async () => {
+    const servicio = new AlmacenamientoServicio();
+    jest.spyOn(servicio, 'obtenerArchivo').mockResolvedValue({
+      buffer: Buffer.from('%PDF-1.7'),
+      tipo_contenido: 'application/octet-stream',
+      nombre_archivo: 'f03-firmado-123.pdf',
+    });
+
+    const controlador = new AlmacenamientoControlador(servicio);
+
+    const cabeceras_con_origen = new Map<string, string>();
+    const respuesta_con_origen = {
+      setHeader: jest.fn((clave: string, valor: string) => {
+        cabeceras_con_origen.set(clave, valor);
+      }),
+      removeHeader: jest.fn((clave: string) => {
+        cabeceras_con_origen.delete(clave);
+      }),
+      status: jest.fn().mockReturnThis(),
+      send: jest.fn(),
+      end: jest.fn(),
+    } as unknown as Response;
+
+    await controlador.servirArchivo(
+      'f03',
+      'f03-firmado-123.pdf',
+      {
+        headers: { origin: 'https://bummand-frontend.vercel.app' },
+      } as unknown as Request,
+      respuesta_con_origen,
+    );
+
+    expect(cabeceras_con_origen.get('Access-Control-Allow-Origin')).toBe(
+      'https://bummand-frontend.vercel.app',
+    );
+    expect(cabeceras_con_origen.get('Vary')).toBe('Origin');
+    expect(cabeceras_con_origen.get('Content-Type')).toBe('application/pdf');
+
+    const cabeceras_sin_origen = new Map<string, string>([
+      ['Access-Control-Allow-Credentials', 'true'],
+    ]);
+    const respuesta_sin_origen = {
+      setHeader: jest.fn((clave: string, valor: string) => {
+        cabeceras_sin_origen.set(clave, valor);
+      }),
+      removeHeader: jest.fn((clave: string) => {
+        cabeceras_sin_origen.delete(clave);
+      }),
+      status: jest.fn().mockReturnThis(),
+      send: jest.fn(),
+      end: jest.fn(),
+    } as unknown as Response;
+
+    await controlador.servirArchivo(
+      'f03',
+      'f03-firmado-123.pdf',
+      { headers: {} } as unknown as Request,
+      respuesta_sin_origen,
+    );
+
+    expect(cabeceras_sin_origen.get('Access-Control-Allow-Origin')).toBe('*');
+    expect(
+      cabeceras_sin_origen.has('Access-Control-Allow-Credentials'),
+    ).toBe(false);
+
+    const cabeceras_options = new Map<string, string>();
+    const respuesta_options = {
+      setHeader: jest.fn((clave: string, valor: string) => {
+        cabeceras_options.set(clave, valor);
+      }),
+      removeHeader: jest.fn((clave: string) => {
+        cabeceras_options.delete(clave);
+      }),
+      status: jest.fn().mockReturnThis(),
+      end: jest.fn(),
+    } as unknown as Response;
+
+    controlador.manejarPreflight(
+      {
+        headers: { origin: 'https://bummand-frontend.vercel.app' },
+      } as unknown as Request,
+      respuesta_options,
+    );
+
+    expect(respuesta_options.status).toHaveBeenCalledWith(204);
+    expect(cabeceras_options.get('Access-Control-Allow-Origin')).toBe(
+      'https://bummand-frontend.vercel.app',
+    );
+    expect(cabeceras_options.get('Vary')).toBe('Origin');
+    expect(cabeceras_options.get('Access-Control-Allow-Methods')).toContain(
+      'GET',
+    );
   });
 });

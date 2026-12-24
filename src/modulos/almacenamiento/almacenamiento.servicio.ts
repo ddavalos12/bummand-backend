@@ -158,8 +158,10 @@ export class AlmacenamientoServicio implements OnModuleInit {
 
     const clave = `${carpeta_limpia}/${nombre_archivo}`;
     const contenido_buffer = this.extraerBufferArchivo(archivo);
-    const tipo_contenido =
-      archivo.mimetype || this.inferirTipoContenido(nombre_archivo);
+    const tipo_contenido = this.resolverTipoContenido(
+      archivo.mimetype,
+      nombre_archivo,
+    );
     const modo = this.obtenerModoActual();
     let r2_fallo = false;
 
@@ -273,7 +275,10 @@ export class AlmacenamientoServicio implements OnModuleInit {
           const bytes = await respuesta.Body.transformToByteArray();
           return {
             buffer: Buffer.from(bytes),
-            tipo_contenido: respuesta.ContentType || tipo_por_defecto,
+            tipo_contenido: this.resolverTipoContenido(
+              respuesta.ContentType,
+              nombre_limpio,
+            ),
             nombre_archivo: nombre_limpio,
           };
         }
@@ -574,8 +579,10 @@ export class AlmacenamientoServicio implements OnModuleInit {
       const array_buffer = await respuesta.arrayBuffer();
       return {
         buffer: Buffer.from(array_buffer),
-        tipo_contenido:
-          respuesta.headers.get('content-type') || tipo_por_defecto,
+        tipo_contenido: this.resolverTipoContenido(
+          respuesta.headers.get('content-type'),
+          nombre_limpio,
+        ),
         nombre_archivo: nombre_limpio,
       };
     } catch {
@@ -639,7 +646,30 @@ export class AlmacenamientoServicio implements OnModuleInit {
     return Buffer.alloc(0);
   }
 
-  private inferirTipoContenido(nombre_archivo: string): string {
+  resolverTipoContenido(
+    tipo_reportado: string | null | undefined,
+    nombre_archivo: string,
+  ): string {
+    const mime_normalizado = (tipo_reportado || '')
+      .split(';')[0]
+      .trim()
+      .toLowerCase();
+    const es_mime_generico =
+      !mime_normalizado ||
+      mime_normalizado === 'application/octet-stream' ||
+      mime_normalizado === 'binary/octet-stream' ||
+      mime_normalizado === 'application/unknown' ||
+      mime_normalizado === 'unknown/unknown' ||
+      mime_normalizado === '*/*';
+
+    if (es_mime_generico) {
+      return this.inferirTipoContenido(nombre_archivo);
+    }
+
+    return (tipo_reportado || '').trim();
+  }
+
+  inferirTipoContenido(nombre_archivo: string): string {
     const extension = path.extname(nombre_archivo || '').toLowerCase();
     return MAPA_TIPOS_MIME[extension] || 'application/octet-stream';
   }
