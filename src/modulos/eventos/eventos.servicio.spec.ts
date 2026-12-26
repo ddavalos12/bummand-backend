@@ -224,5 +224,60 @@ describe('EventosServicio', () => {
         ),
       ).rejects.toThrow(BadRequestException);
     });
+
+    it('debe incluir asistencias, total_convocados y minutos_retraso calculados en obtenerTodos', async () => {
+      becario_repo.find = jest.fn().mockResolvedValue([
+        { id: 1, usuario: { estado: 'activo' } },
+        { id: 2, usuario: { estado: 'activo' } },
+        { id: 3, usuario: { estado: 'inactivo' } },
+      ]);
+      evento_repo.find.mockResolvedValue([
+        {
+          id: 2,
+          titulo: 'Entrega de Presentes',
+          hora_inicio: '08:30',
+          asistencias: [
+            {
+              id: 11,
+              becario_id: 2,
+              hora_marcacion: '08:42:10',
+              dentro_de_radio: true,
+              estado: EstadoAsistenciaEvento.PRESENTE,
+            },
+            {
+              id: 1,
+              becario_id: 1,
+              hora_marcacion: '08:15:00',
+              dentro_de_radio: true,
+              estado: EstadoAsistenciaEvento.PRESENTE,
+            },
+          ],
+        },
+      ]);
+
+      const eventos: any[] = await servicio.obtenerTodos();
+
+      expect(evento_repo.find).toHaveBeenCalledWith(
+        expect.objectContaining({
+          relations: { creador: true, asistencias: { becario: { usuario: true } } },
+        }),
+      );
+      expect(eventos).toHaveLength(1);
+      expect(eventos[0].total_convocados).toBe(2);
+      expect(eventos[0].asistencias).toHaveLength(2);
+      expect(eventos[0].asistencias[0].hora_marcacion).toBe('08:15:00');
+      expect(eventos[0].asistencias[0].estado).toBe(EstadoAsistenciaEvento.PRESENTE);
+      expect(eventos[0].asistencias[0].minutos_retraso).toBe(0);
+      expect(eventos[0].asistencias[1].hora_marcacion).toBe('08:42:10');
+      expect(eventos[0].asistencias[1].estado).toBe(EstadoAsistenciaEvento.RETRASO);
+      expect(eventos[0].asistencias[1].minutos_retraso).toBe(12);
+    });
+
+    it('calcula correctamente minutos de retraso respecto a hora_inicio', () => {
+      expect(servicio.calcularMinutosRetrasoEvento('08:30', '08:27:59')).toBe(0);
+      expect(servicio.calcularMinutosRetrasoEvento('08:30', '08:30:41')).toBe(0);
+      expect(servicio.calcularMinutosRetrasoEvento('08:30', '08:37:22')).toBe(7);
+      expect(servicio.calcularMinutosRetrasoEvento('08:30', '09:30:31')).toBe(60);
+    });
   });
 });

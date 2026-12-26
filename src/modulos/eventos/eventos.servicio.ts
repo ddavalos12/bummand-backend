@@ -9,11 +9,13 @@ import { Repository } from 'typeorm';
 import { Evento, EstadoEvento } from './entidades/evento.entidad';
 import { AsistenciaEvento, EstadoAsistenciaEvento } from './entidades/asistencia-evento.entidad';
 import { Becario } from '../becarios/entidades/becario.entidad';
+import { EstadoUsuario } from '../usuarios/entidades/usuario.entidad';
 import { CrearEventoDto } from './dtos/crear-evento.dto';
 import { ActualizarEventoDto } from './dtos/actualizar-evento.dto';
 import { CambiarLugarEventoDto } from './dtos/cambiar-lugar-evento.dto';
 import { MarcarAsistenciaEventoDto } from './dtos/marcar-asistencia-evento.dto';
 import { calcularDistanciaMetros } from '../../utilidades/geo.utilidad';
+import { obtenerFechaHoraBolivia } from '../../utilidades/fecha-bolivia.utilidad';
 import { Optional } from '@nestjs/common';
 import { TiempoRealGateway } from '../tiempo-real/tiempo-real.gateway';
 
@@ -102,11 +104,96 @@ export class EventosServicio {
     this.tiempoRealGateway?.notificarEvento({ accion: 'eliminar', evento_id: id });
   }
 
+  private parsearSegundosHora(hora?: string | null): number | null {
+    if (!hora) return null;
+    const match = String(hora).trim().match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?/);
+    if (!match) return null;
+    const h = Number(match[1]);
+    const m = Number(match[2]);
+    const s = Number(match[3] || 0);
+    if (h < 0 || h > 23 || m < 0 || m > 59 || s < 0 || s > 59) return null;
+    return h * 3600 + m * 60 + s;
+  }
+
+  calcularMinutosRetrasoEvento(
+    hora_inicio?: string | null,
+    hora_marcacion?: string | null,
+  ): number {
+    const seg_inicio = this.parsearSegundosHora(hora_inicio);
+    const seg_marcacion = this.parsearSegundosHora(hora_marcacion);
+    if (seg_inicio === null || seg_marcacion === null) return 0;
+    const diff = seg_marcacion - seg_inicio;
+    if (diff <= 0) return 0;
+    return Math.floor(diff / 60);
+  }
+
+  private async obtenerTotalConvocadosActivos(): Promise<number> {
+    if (!this.becario_repo || typeof this.becario_repo.find !== 'function') {
+      return 0;
+    }
+    try {
+      const becarios = await this.becario_repo.find({
+        relations: { usuario: true },
+      });
+      if (!Array.isArray(becarios)) return 0;
+      return becarios.filter(
+        (b) => !b.usuario || b.usuario.estado !== EstadoUsuario.INACTIVO,
+      ).length;
+    } catch {
+      return 0;
+    }
+  }
+
+  private enriquecerAsistencia(
+    asistencia: AsistenciaEvento,
+    hora_inicio?: string | null,
+  ): AsistenciaEvento & { minutos_retraso: number } {
+    const minutos_retraso = this.calcularMinutosRetrasoEvento(
+      hora_inicio,
+      asistencia.hora_marcacion,
+    );
+    const estado_efectivo =
+      asistencia.estado === EstadoAsistenciaEvento.PRESENTE && minutos_retraso > 0
+        ? EstadoAsistenciaEvento.RETRASO
+        : asistencia.estado;
+    return {
+      ...asistencia,
+      estado: estado_efectivo,
+      minutos_retraso,
+    };
+  }
+
+  private enriquecerEvento(
+    evento: Evento,
+    total_convocados_activos: number,
+  ): Evento & { total_convocados: number } {
+    const asistencias_ordenadas = Array.isArray(evento.asistencias)
+      ? [...evento.asistencias]
+          .sort((a, b) =>
+            String(a.hora_marcacion || '').localeCompare(String(b.hora_marcacion || '')),
+          )
+          .map((a) => this.enriquecerAsistencia(a, evento.hora_inicio))
+      : [];
+
+    return {
+      ...evento,
+      asistencias: asistencias_ordenadas,
+      total_convocados:
+        total_convocados_activos > 0
+          ? total_convocados_activos
+          : asistencias_ordenadas.length,
+    };
+  }
+
   async obtenerTodos(): Promise<Evento[]> {
-    return this.evento_repo.find({
-      order: { fecha: 'ASC', hora_inicio: 'ASC' },
-      relations: { creador: true },
-    });
+    const [eventos, total_convocados] = await Promise.all([
+      this.evento_repo.find({
+        order: { fecha: 'ASC', hora_inicio: 'ASC' },
+        relations: { creador: true, asistencias: { becario: { usuario: true } } },
+      }),
+      this.obtenerTotalConvocadosActivos(),
+    ]);
+    return eventos.map((ev) => this.enriquecerEvento(ev, total_convocados));
   }
 
   async obtenerPorId(id: number): Promise<Evento> {
@@ -117,7 +204,8 @@ export class EventosServicio {
     if (!evento) {
       throw new NotFoundException(`Evento con ID ${id} no encontrado`);
     }
-    return evento;
+    const total_convocados = await this.obtenerTotalConvocadosActivos();
+    return this.enriquecerEvento(evento, total_convocados);
   }
 
   async marcarAsistencia(
@@ -169,18 +257,30 @@ export class EventosServicio {
     const radio_tolerancia = evento.radio_tolerancia_m || 100;
     const dentro_de_radio = distancia_m <= radio_tolerancia;
 
-    const ahora = new Date();
-    const hora_marcacion = ahora.toTimeString().split(' ')[0];
+    const hora_marcacion = obtenerFechaHoraBolivia().hora_hhmmss;
+    const minutos_retraso = this.calcularMinutosRetrasoEvento(
+      evento.hora_inicio,
+      hora_marcacion,
+    );
 
-    const estado: EstadoAsistenciaEvento = dentro_de_radio
-      ? EstadoAsistenciaEvento.PRESENTE
-      : EstadoAsistenciaEvento.FUERA_DE_RADIO;
+    const estado: EstadoAsistenciaEvento = !dentro_de_radio
+      ? EstadoAsistenciaEvento.FUERA_DE_RADIO
+      : minutos_retraso > 0
+        ? EstadoAsistenciaEvento.RETRASO
+        : EstadoAsistenciaEvento.PRESENTE;
 
-    const observacion_automatica = dentro_de_radio
-      ? dto.observaciones || 'Marcación puntual dentro de geocerca'
-      : dto.observaciones
-        ? `${dto.observaciones} (Marcación fuera de radio: ${Math.round(distancia_m)}m)`
-        : `Marcación fuera del radio perimetral autorizado (${Math.round(distancia_m)}m de distancia)`;
+    const sufijo_retraso =
+      minutos_retraso > 0 ? ` (${minutos_retraso} min de retraso)` : '';
+
+    const observacion_automatica = !dentro_de_radio
+      ? dto.observaciones
+        ? `${dto.observaciones} (Marcación fuera de radio: ${Math.round(distancia_m)}m${minutos_retraso > 0 ? `, ${minutos_retraso} min de retraso` : ''})`
+        : `Marcación fuera del radio perimetral autorizado (${Math.round(distancia_m)}m de distancia)${sufijo_retraso}`
+      : minutos_retraso > 0
+        ? dto.observaciones
+          ? `${dto.observaciones}${sufijo_retraso}`
+          : `Marcación con retraso dentro de geocerca${sufijo_retraso}`
+        : dto.observaciones || 'Marcación puntual dentro de geocerca';
 
     const nueva_asistencia = this.asistencia_repo.create({
       evento_id: evento.id,
@@ -200,11 +300,12 @@ export class EventosServicio {
   }
 
   async obtenerAsistenciasEvento(evento_id: number): Promise<AsistenciaEvento[]> {
-    await this.obtenerPorId(evento_id);
-    return this.asistencia_repo.find({
+    const evento = await this.obtenerPorId(evento_id);
+    const asistencias = await this.asistencia_repo.find({
       where: { evento_id },
       relations: { becario: { usuario: true } },
       order: { hora_marcacion: 'ASC' },
     });
+    return asistencias.map((a) => this.enriquecerAsistencia(a, evento.hora_inicio));
   }
 }
