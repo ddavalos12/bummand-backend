@@ -786,16 +786,18 @@ describe('AsistenciaServicio', () => {
       expect(ene[0].jornadas).toHaveLength(0);
     });
 
-    it('genera dinámicamente periodos desde 2026-03 hasta 2027-01+ con corte oficial día 25 (ciclo 25..24)', async () => {
-      // Día 24/12/2026: ciclo activo sigue siendo 2026-12 pero pre-incluye 2027-01 sin borrar 2026
+    it('genera dinámicamente periodos desde 2026-11 (sin meses vacíos anteriores) hasta 2027-01+ con corte oficial día 25 (ciclo 25..24)', async () => {
+      // Día 24/12/2026: ciclo activo sigue siendo 2026-12 pero pre-incluye 2027-01 sin meses vacíos anteriores a noviembre
       const periodos_24_dic = generarPeriodosGestion(new Date('2026-12-24T14:00:00.000Z'));
-      expect(periodos_24_dic[0]).toBe('2026-03');
+      expect(periodos_24_dic[0]).toBe('2026-11');
+      expect(periodos_24_dic).not.toContain('2026-10');
       expect(periodos_24_dic).toContain('2026-12');
       expect(periodos_24_dic).toContain('2027-01');
 
-      // Día 25/12/2026: arranca Enero 2027 (2027-01) conservando 2026-03..2026-12
+      // Día 25/12/2026: arranca Enero 2027 (2027-01) conservando 2026-11..2026-12
       const periodos_25_dic = generarPeriodosGestion(new Date('2026-12-25T14:00:00.000Z'));
-      expect(periodos_25_dic).toContain('2026-03');
+      expect(periodos_25_dic).toContain('2026-11');
+      expect(periodos_25_dic).not.toContain('2026-10');
       expect(periodos_25_dic).toContain('2026-12');
       expect(periodos_25_dic[periodos_25_dic.length - 1]).toBe('2027-01');
 

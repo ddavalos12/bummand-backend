@@ -173,7 +173,7 @@ export interface RespuestaAsistenciaPaginada {
   resumen: ResumenAuditoriaAsistencia;
 }
 
-export const PERIODO_INICIO_GESTION = '2026-03';
+export const PERIODO_INICIO_GESTION = '2026-11';
 export const PERIODO_FIN_MINIMO_GESTION = '2026-12';
 
 export function generarPeriodosGestion(
