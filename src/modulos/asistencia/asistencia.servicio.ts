@@ -1736,12 +1736,39 @@ export class AsistenciaServicio {
       usuario_id: number;
       supervisor_id?: number | null;
       nombre: string;
+      ci: string;
+      sede: string;
       correo: string;
       carrera: string;
       mes_actual: string;
+      horas_realizadas: number;
       horas_mes_actual: number;
       segundos_mes_actual: number;
       horas_mes_actual_hms: string;
+      dias_asistidos: number;
+      tardanzas_viernes: number;
+      multas_acumuladas_bs: number;
+      detalle_multas: Array<{
+        id: number;
+        fecha: string;
+        minutos_retraso: number;
+        monto_bs: number;
+        motivo: string;
+      }>;
+      jornadas: Array<{
+        id: number | string;
+        fecha: string;
+        hora_ingreso: string | null;
+        hora_salida: string | null;
+        horas: number;
+        segundos: number;
+        horas_hms: string;
+        tipo: string;
+        sede: string | null;
+        minutos_retraso: number;
+        estado: string;
+        es_permiso: boolean;
+      }>;
       meta_horas: number;
       meta_horas_hms: string;
       meta_horas_semanal: number;
@@ -1758,11 +1785,12 @@ export class AsistenciaServicio {
       meses_hms: Record<string, string>;
     }>
   > {
-    const [todos_becarios, todas_justificaciones] = await Promise.all([
+    const [todos_becarios, todas_justificaciones, todas_multas, todos_lugares] = await Promise.all([
       this.becarioRepositorio.find({
         relations: {
           usuario: true,
           supervisor: true,
+          lugar_practica: true,
           registros_asistencia: true,
         },
         order: { id: 'ASC' },
@@ -1775,7 +1803,23 @@ export class AsistenciaServicio {
             ],
           })
         : Promise.resolve([]),
+      this.multaRepositorio && typeof this.multaRepositorio.find === 'function'
+        ? this.multaRepositorio.find({
+            relations: { asistencia: true },
+            order: { fecha_aplicacion: 'DESC' },
+          })
+        : Promise.resolve([]),
+      this.lugarRepositorio && typeof this.lugarRepositorio.find === 'function'
+        ? this.lugarRepositorio.find()
+        : Promise.resolve([]),
     ]);
+
+    const mapa_sedes = new Map<number, string>();
+    for (const lugar of todos_lugares || []) {
+      if (lugar?.id && lugar?.nombre) {
+        mapa_sedes.set(lugar.id, lugar.nombre);
+      }
+    }
 
     let becarios = todos_becarios;
     if (esRolMentor(usuario?.rol) || supervisor_id) {
@@ -1813,13 +1857,75 @@ export class AsistenciaServicio {
         ? mes_consulta.trim()
         : obtenerPeriodoActualBolivia();
 
+    const multas_por_becario_mes = new Map<
+      number,
+      Array<{
+        id: number;
+        fecha: string;
+        minutos_retraso: number;
+        monto_bs: number;
+        motivo: string;
+      }>
+    >();
+
+    for (const m of todas_multas || []) {
+      if (!m || !m.becario_id) continue;
+      if (!this.esMultaEscuelaLideres(m)) continue;
+      const monto_bs = Number(m.monto_bs || 0);
+      if (monto_bs <= 0) continue;
+
+      let fecha_multa = '';
+      if (m.asistencia?.fecha) {
+        fecha_multa =
+          typeof m.asistencia.fecha === 'string'
+            ? (m.asistencia.fecha as string).substring(0, 10)
+            : (m.asistencia.fecha as Date).toISOString().substring(0, 10);
+      } else if (m.fecha_aplicacion) {
+        fecha_multa =
+          m.fecha_aplicacion instanceof Date
+            ? obtenerFechaHoraBolivia(m.fecha_aplicacion).fecha_iso
+            : String(m.fecha_aplicacion).substring(0, 10);
+      }
+      if (!fecha_multa) continue;
+
+      const periodo_multa =
+        obtenerPeriodoCorteDesdeFechaIso(fecha_multa) || fecha_multa.substring(0, 7);
+      if (periodo_multa !== clave_mes_actual) continue;
+
+      const lista = multas_por_becario_mes.get(m.becario_id) || [];
+      lista.push({
+        id: m.id,
+        fecha: fecha_multa,
+        minutos_retraso: Number(m.minutos_retraso || 0),
+        monto_bs,
+        motivo: m.motivo || 'Retraso en Escuela de Líderes',
+      });
+      multas_por_becario_mes.set(m.becario_id, lista);
+    }
+
     return becarios.map((becario) => {
       const segundos_por_mes: Record<string, number> = {};
       const meses: Record<string, number> = {};
       const meses_hms: Record<string, string> = {};
       let total_segundos_acumulados = 0;
       const fechas_con_horas = new Set<string>();
+      const fechas_asistidas_mes_actual = new Set<string>();
       const set_permisos = permisos_por_becario.get(becario.id) || new Set<string>();
+      const sede_becario = becario.lugar_practica?.nombre || 'Sede Diaconía';
+      const jornadas_mes_actual: Array<{
+        id: number | string;
+        fecha: string;
+        hora_ingreso: string | null;
+        hora_salida: string | null;
+        horas: number;
+        segundos: number;
+        horas_hms: string;
+        tipo: string;
+        sede: string | null;
+        minutos_retraso: number;
+        estado: string;
+        es_permiso: boolean;
+      }> = [];
 
       for (const registro of becario.registros_asistencia || []) {
         if (!registro.fecha) continue;
@@ -1829,13 +1935,44 @@ export class AsistenciaServicio {
             : (registro.fecha as Date).toISOString().substring(0, 10);
         const tiene_permiso = set_permisos.has(fecha_completa);
         const segundos = this.calcularSegundosRegistro(registro, tiene_permiso);
-        if (segundos <= 0) continue;
-
-        fechas_con_horas.add(fecha_completa);
         const periodo_corte =
           obtenerPeriodoCorteDesdeFechaIso(fecha_completa) || fecha_completa.substring(0, 7);
-        segundos_por_mes[periodo_corte] = (segundos_por_mes[periodo_corte] || 0) + segundos;
-        total_segundos_acumulados += segundos;
+
+        if (segundos > 0) {
+          fechas_con_horas.add(fecha_completa);
+          segundos_por_mes[periodo_corte] = (segundos_por_mes[periodo_corte] || 0) + segundos;
+          total_segundos_acumulados += segundos;
+        }
+
+        if (periodo_corte === clave_mes_actual) {
+          fechas_asistidas_mes_actual.add(fecha_completa);
+          const estado_aprob = String(registro.estado_aprobacion || '').toLowerCase();
+          const estado_legible =
+            tiene_permiso
+              ? 'Compensado (Permiso)'
+              : !registro.hora_salida && segundos <= 0
+              ? 'En curso'
+              : estado_aprob === 'aprobado_administracion' || estado_aprob === 'revisado_supervisor'
+              ? 'Acreditado'
+              : 'Registrado';
+          jornadas_mes_actual.push({
+            id: registro.id,
+            fecha: fecha_completa,
+            hora_ingreso: registro.hora_ingreso ? String(registro.hora_ingreso).substring(0, 8) : null,
+            hora_salida: registro.hora_salida ? String(registro.hora_salida).substring(0, 8) : null,
+            horas: Number((segundos / 3600).toFixed(2)),
+            segundos,
+            horas_hms: formatearSegundosAHhmmss(segundos),
+            tipo: registro.tipo || 'practicas',
+            sede:
+              (registro.lugar_practica_id
+                ? mapa_sedes.get(registro.lugar_practica_id)
+                : null) || sede_becario,
+            minutos_retraso: Number(registro.minutos_retraso || 0),
+            estado: estado_legible,
+            es_permiso: tiene_permiso,
+          });
+        }
       }
 
       for (const f_permiso of set_permisos) {
@@ -1845,8 +1982,31 @@ export class AsistenciaServicio {
           const segundos_permiso = 4 * 3600;
           segundos_por_mes[mes_permiso] = (segundos_por_mes[mes_permiso] || 0) + segundos_permiso;
           total_segundos_acumulados += segundos_permiso;
+          if (mes_permiso === clave_mes_actual) {
+            fechas_asistidas_mes_actual.add(f_permiso);
+            jornadas_mes_actual.push({
+              id: `permiso-${becario.id}-${f_permiso}`,
+              fecha: f_permiso,
+              hora_ingreso: null,
+              hora_salida: null,
+              horas: 4.0,
+              segundos: segundos_permiso,
+              horas_hms: formatearSegundosAHhmmss(segundos_permiso),
+              tipo: 'permiso',
+              sede: sede_becario,
+              minutos_retraso: 0,
+              estado: 'Compensado (Permiso)',
+              es_permiso: true,
+            });
+          }
         }
       }
+
+      jornadas_mes_actual.sort((a, b) => {
+        const cmpFecha = b.fecha.localeCompare(a.fecha);
+        if (cmpFecha !== 0) return cmpFecha;
+        return String(b.hora_ingreso || '').localeCompare(String(a.hora_ingreso || ''));
+      });
 
       for (const [clave_p, segs_p] of Object.entries(segundos_por_mes)) {
         meses[clave_p] = Number((segs_p / 3600).toFixed(2));
@@ -1873,17 +2033,31 @@ export class AsistenciaServicio {
           ? 'en_progreso'
           : 'en_riesgo';
 
+      const detalle_multas = multas_por_becario_mes.get(becario.id) || [];
+      const multas_acumuladas_bs = Number(
+        detalle_multas.reduce((acc, m) => acc + m.monto_bs, 0).toFixed(2),
+      );
+      const tardanzas_viernes = detalle_multas.length;
+
       return {
         becario_id: becario.id,
         usuario_id: becario.usuario_id || 0,
         supervisor_id: becario.supervisor_id ?? becario.supervisor?.id ?? null,
         nombre: becario.usuario?.nombre || becario.nombre || '',
+        ci: becario.ci || '',
+        sede: sede_becario,
         correo: becario.usuario?.correo || '',
         carrera: becario.carrera,
         mes_actual: clave_mes_actual,
+        horas_realizadas: horas_mes_actual,
         horas_mes_actual,
         segundos_mes_actual,
         horas_mes_actual_hms: formatearSegundosAHhmmss(segundos_mes_actual),
+        dias_asistidos: fechas_asistidas_mes_actual.size,
+        tardanzas_viernes,
+        multas_acumuladas_bs,
+        detalle_multas,
+        jornadas: jornadas_mes_actual,
         meta_horas: META_HORAS_MENSUAL,
         meta_horas_hms: formatearSegundosAHhmmss(META_SEGUNDOS_MENSUAL),
         meta_horas_semanal: META_HORAS_SEMANAL,

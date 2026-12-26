@@ -731,6 +731,59 @@ describe('AsistenciaServicio', () => {
       expect(dic_bo[0].mes_actual).toBe('2026-12');
       expect(dic_bo[0].horas_mes_actual).toBe(6);
       expect(dic_bo[0].horas_mes_actual_hms).toBe('06:00:00');
+      expect(dic_bo[0].dias_asistidos).toBe(1);
+      expect(dic_bo[0].jornadas).toHaveLength(1);
+      expect(dic_bo[0].jornadas[0].fecha).toBe('2026-11-25');
+    });
+
+    it('retorna ci, sede, jornadas reales y multas de Escuela de Líderes filtradas por mes en obtenerHorasMensuales', async () => {
+      becario_repo.find.mockResolvedValue([
+        {
+          id: 20,
+          usuario_id: 40,
+          ci: '12604724',
+          carrera: 'Contaduría Pública',
+          usuario: { nombre: 'Joselin Wara Huanca Paucara' },
+          lugar_practica: { nombre: 'Oficina Central Bloque A' },
+          registros_asistencia: [
+            {
+              id: 65,
+              fecha: '2026-11-27',
+              hora_ingreso: '14:35:00',
+              hora_salida: '17:30:00',
+              tipo: TipoAsistencia.ESCUELA_LIDERES,
+              horas_trabajadas: 2.92,
+              minutos_retraso: 5,
+            },
+          ],
+        },
+      ]);
+      multa_repo.find = jest.fn().mockResolvedValue([
+        {
+          id: 1,
+          becario_id: 20,
+          minutos_retraso: 5,
+          monto_bs: 10,
+          motivo: 'Retraso de 5 min en Escuela de Líderes',
+          fecha_aplicacion: new Date('2026-11-27T22:35:19.000Z'),
+          asistencia: { fecha: '2026-11-27', tipo: TipoAsistencia.ESCUELA_LIDERES },
+        },
+      ]);
+
+      const dic = await servicio.obtenerHorasMensuales(undefined, undefined, '2026-12');
+      expect(dic[0].ci).toBe('12604724');
+      expect(dic[0].sede).toBe('Oficina Central Bloque A');
+      expect(dic[0].dias_asistidos).toBe(1);
+      expect(dic[0].multas_acumuladas_bs).toBe(10);
+      expect(dic[0].tardanzas_viernes).toBe(1);
+      expect(dic[0].jornadas).toHaveLength(1);
+      expect(dic[0].jornadas[0].hora_ingreso).toBe('14:35:00');
+
+      const ene = await servicio.obtenerHorasMensuales(undefined, undefined, '2027-01');
+      expect(ene[0].horas_mes_actual).toBe(0);
+      expect(ene[0].dias_asistidos).toBe(0);
+      expect(ene[0].multas_acumuladas_bs).toBe(0);
+      expect(ene[0].jornadas).toHaveLength(0);
     });
 
     it('genera dinámicamente periodos desde 2026-03 hasta 2027-01+ con corte oficial día 25 (ciclo 25..24)', async () => {
