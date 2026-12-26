@@ -1279,26 +1279,81 @@ export class EvaluacionesControlador {
 
   @Roles(Rol.SUPERVISOR, Rol.ADMINISTRADOR)
   @Post('escuela-lideres/catalogo-tareas/subir-lectura')
-  @UseInterceptors(FileInterceptor('archivo', opciones_subida_evaluaciones))
+  @UseInterceptors(AnyFilesInterceptor(opciones_subida_evaluaciones))
   @ApiConsumes('multipart/form-data')
   @ApiOperation({
-    summary: 'Subir PDF o material de lectura para una tarea del catálogo de Escuela de Líderes',
+    summary: 'Subir uno o múltiples archivos de lectura/material para una tarea del catálogo de Escuela de Líderes',
   })
-  async subirLecturaCatalogoLideres(@UploadedFile() archivo: any) {
-    if (!archivo) {
-      throw new BadRequestException('Se requiere adjuntar un archivo PDF de lectura');
+  async subirLecturaCatalogoLideres(@UploadedFiles() archivos: any[]) {
+    const lista_archivos = Array.isArray(archivos) ? archivos.filter(Boolean) : [];
+    if (lista_archivos.length === 0) {
+      throw new BadRequestException('Se requiere adjuntar al menos un archivo de material de lectura');
     }
-    const resultado = await this.almacenamiento_servicio.guardarArchivo(
-      archivo,
-      'escuela-lideres',
-      'ceti',
-    );
+
+    const normalizarNombre = (nombre_crudo?: string): string => {
+      const base = String(nombre_crudo || 'Material_Lectura.pdf').trim();
+      if (/[ÃÂ]/.test(base)) {
+        try {
+          const decodificado = Buffer.from(base, 'latin1').toString('utf8');
+          if (!decodificado.includes('\ufffd')) return decodificado;
+        } catch {
+          // conservar original
+        }
+      }
+      return base;
+    };
+
+    const subidos: Array<{
+      url: string;
+      nombre: string;
+      tamano: number;
+      tamano_legible: string;
+    }> = [];
+
+    for (const archivo of lista_archivos) {
+      const resultado = await this.almacenamiento_servicio.guardarArchivo(
+        archivo,
+        'escuela-lideres',
+        'ceti',
+      );
+      const tamano_legible =
+        archivo.size >= 1024 * 1024
+          ? `${(archivo.size / (1024 * 1024)).toFixed(1)} MB`
+          : `${Math.max(1, Math.round(archivo.size / 1024))} KB`;
+      subidos.push({
+        url: resultado.url,
+        nombre: normalizarNombre(archivo.originalname),
+        tamano: archivo.size,
+        tamano_legible,
+      });
+    }
+
+    const primero = subidos[0];
     return {
       exito: true,
-      url: resultado.url,
-      nombre: archivo.originalname,
-      tamano: archivo.size,
-      tamano_legible: `${(archivo.size / 1024).toFixed(1)} KB`,
+      url: primero.url,
+      nombre: primero.nombre,
+      tamano: primero.tamano,
+      tamano_legible: primero.tamano_legible,
+      archivos: subidos,
+    };
+  }
+
+  @Roles(Rol.SUPERVISOR, Rol.ADMINISTRADOR)
+  @Delete('escuela-lideres/catalogo-tareas/archivo')
+  @ApiOperation({
+    summary: 'Eliminar un archivo de material de lectura subido en R2 del catálogo de Escuela de Líderes',
+  })
+  @ApiQuery({ name: 'url', required: true, description: 'URL del archivo a eliminar del almacenamiento' })
+  async eliminarArchivoLecturaCatalogoLideres(@Query('url') url: string) {
+    if (!url || !url.trim()) {
+      throw new BadRequestException('Debe especificar la URL del archivo a eliminar.');
+    }
+    const eliminado_storage = await this.almacenamiento_servicio.eliminarArchivoPorUrl(url.trim());
+    return {
+      eliminado: true,
+      eliminado_storage,
+      url: url.trim(),
     };
   }
 
