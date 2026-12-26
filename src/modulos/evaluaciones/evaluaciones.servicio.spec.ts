@@ -2864,4 +2864,182 @@ describe('EvaluacionesServicio', () => {
       expect(res.evaluacion_eliminada).toBe(true);
     });
   });
+
+  describe('Escuela de Líderes — Múltiples PDFs por becario y borrado en R2', () => {
+    const admin_usuario: Usuario = {
+      id: 1,
+      rol: Rol.ADMINISTRADOR,
+      nombre: 'Admin Central',
+      correo: 'admin@bumand.bo',
+    } as any;
+
+    it('acumula múltiples PDFs para un mismo becario sin sobrescribir y sincroniza archivo principal', async () => {
+      becario_repo.findOne.mockResolvedValue({ id: 7, usuario_id: 47 });
+      periodo_repo.findOne.mockResolvedValue({ id: 2, estado: EstadoPeriodo.ABIERTO });
+
+      let entrega_bd: any = null;
+      entrega_tarea_repo.findOne.mockImplementation(async () => entrega_bd);
+      entrega_tarea_repo.create.mockImplementation((d: any) => ({ ...d, id: 88 }));
+      entrega_tarea_repo.save.mockImplementation(async (d: any) => {
+        entrega_bd = { ...d, id: d.id || 88 };
+        return entrega_bd;
+      });
+
+      const primera = await servicio.entregarTareaEscuelaLideres(
+        {
+          tarea_numero: 1,
+          becario_id: 7,
+          periodo_id: 2,
+          archivos_evidencia: [
+            {
+              id: 'ev-1',
+              url: 'https://pub-buman.r2.dev/escuela-lideres/p1.pdf',
+              nombre: 'Parte_1.pdf',
+              tamano: '400 KB',
+            },
+          ],
+        },
+        admin_usuario,
+      );
+      expect(primera.archivos_evidencia).toHaveLength(1);
+      expect(primera.archivo_evidencia_url).toBe('https://pub-buman.r2.dev/escuela-lideres/p1.pdf');
+
+      const segunda = await servicio.entregarTareaEscuelaLideres(
+        {
+          tarea_numero: 1,
+          becario_id: 7,
+          periodo_id: 2,
+          archivos_evidencia: [
+            {
+              id: 'ev-2',
+              url: 'https://pub-buman.r2.dev/escuela-lideres/p2.pdf',
+              nombre: 'Parte_2.pdf',
+              tamano: '550 KB',
+            },
+            {
+              id: 'ev-3',
+              url: 'https://pub-buman.r2.dev/escuela-lideres/p3.pdf',
+              nombre: 'Anexo.pdf',
+              tamano: '210 KB',
+            },
+          ],
+        },
+        admin_usuario,
+      );
+
+      expect(segunda.archivos_evidencia).toHaveLength(3);
+      expect(segunda.archivo_evidencia_url).toBe('https://pub-buman.r2.dev/escuela-lideres/p1.pdf');
+      expect(segunda.nombre_archivo).toBe('Parte_1.pdf');
+    });
+
+    it('elimina un PDF individual en R2 manteniendo los demás y pasa a pendiente al borrar el último', async () => {
+      becario_repo.findOne.mockResolvedValue({ id: 7, usuario_id: 47 });
+      periodo_repo.findOne.mockResolvedValue({ id: 2, estado: EstadoPeriodo.ABIERTO });
+
+      let entrega_bd: any = {
+        id: 88,
+        becario_id: 7,
+        periodo_id: 2,
+        tarea_numero: 1,
+        estado: EstadoEntregaTarea.ENTREGADO,
+        archivo_evidencia_url: 'https://pub-buman.r2.dev/escuela-lideres/p1.pdf',
+        nombre_archivo: 'Parte_1.pdf',
+        tamano_archivo: '400 KB',
+        archivos_evidencia: [
+          {
+            id: 'ev-1',
+            url: 'https://pub-buman.r2.dev/escuela-lideres/p1.pdf',
+            nombre: 'Parte_1.pdf',
+            tamano: '400 KB',
+          },
+          {
+            id: 'ev-2',
+            url: 'https://pub-buman.r2.dev/escuela-lideres/p2.pdf',
+            nombre: 'Parte_2.pdf',
+            tamano: '550 KB',
+          },
+        ],
+      };
+
+      entrega_tarea_repo.findOne.mockImplementation(async () => entrega_bd);
+      entrega_tarea_repo.save.mockImplementation(async (d: any) => {
+        entrega_bd = { ...d };
+        return entrega_bd;
+      });
+
+      const res1 = await servicio.eliminarArchivoEvidenciaTareaEscuelaLideres({
+        tarea_numero: 1,
+        becario_id: 7,
+        periodo_id: 2,
+        archivo_id: 'ev-1',
+        usuario: admin_usuario,
+      });
+
+      expect(almacenamiento_servicio.eliminarArchivoPorUrl).toHaveBeenCalledWith(
+        'https://pub-buman.r2.dev/escuela-lideres/p1.pdf',
+      );
+      expect(res1.cantidad_archivos).toBe(1);
+      expect(entrega_bd.archivo_evidencia_url).toBe('https://pub-buman.r2.dev/escuela-lideres/p2.pdf');
+      expect(entrega_bd.nombre_archivo).toBe('Parte_2.pdf');
+      expect(entrega_bd.estado).toBe(EstadoEntregaTarea.ENTREGADO);
+
+      const res2 = await servicio.eliminarArchivoEvidenciaTareaEscuelaLideres({
+        tarea_numero: 1,
+        becario_id: 7,
+        periodo_id: 2,
+        archivo_id: 'ev-2',
+        usuario: admin_usuario,
+      });
+
+      expect(almacenamiento_servicio.eliminarArchivoPorUrl).toHaveBeenCalledWith(
+        'https://pub-buman.r2.dev/escuela-lideres/p2.pdf',
+      );
+      expect(res2.cantidad_archivos).toBe(0);
+      expect(entrega_bd.archivo_evidencia_url).toBeNull();
+      expect(entrega_bd.estado).toBe(EstadoEntregaTarea.PENDIENTE);
+    });
+
+    it('elimina todos los PDFs de una entrega en R2 y reinicia a pendiente', async () => {
+      becario_repo.findOne.mockResolvedValue({ id: 9, usuario_id: 49 });
+      periodo_repo.findOne.mockResolvedValue({ id: 2, estado: EstadoPeriodo.ABIERTO });
+
+      let entrega_bd: any = {
+        id: 89,
+        becario_id: 9,
+        periodo_id: 2,
+        tarea_numero: 2,
+        estado: EstadoEntregaTarea.ENTREGADO,
+        archivo_evidencia_url: 'https://pub-buman.r2.dev/escuela-lideres/a.pdf',
+        nombre_archivo: 'A.pdf',
+        archivos_evidencia: [
+          { id: 'ev-a', url: 'https://pub-buman.r2.dev/escuela-lideres/a.pdf', nombre: 'A.pdf' },
+          { id: 'ev-b', url: 'https://pub-buman.r2.dev/escuela-lideres/b.pdf', nombre: 'B.pdf' },
+        ],
+      };
+
+      entrega_tarea_repo.findOne.mockImplementation(async () => entrega_bd);
+      entrega_tarea_repo.save.mockImplementation(async (d: any) => {
+        entrega_bd = { ...d };
+        return entrega_bd;
+      });
+
+      const res = await servicio.eliminarTodosArchivosEvidenciaTareaEscuelaLideres({
+        tarea_numero: 2,
+        becario_id: 9,
+        periodo_id: 2,
+        usuario: admin_usuario,
+      });
+
+      expect(almacenamiento_servicio.eliminarArchivoPorUrl).toHaveBeenCalledWith(
+        'https://pub-buman.r2.dev/escuela-lideres/a.pdf',
+      );
+      expect(almacenamiento_servicio.eliminarArchivoPorUrl).toHaveBeenCalledWith(
+        'https://pub-buman.r2.dev/escuela-lideres/b.pdf',
+      );
+      expect(res.cantidad_eliminados).toBe(2);
+      expect(entrega_bd.archivos_evidencia).toEqual([]);
+      expect(entrega_bd.archivo_evidencia_url).toBeNull();
+      expect(entrega_bd.estado).toBe(EstadoEntregaTarea.PENDIENTE);
+    });
+  });
 });

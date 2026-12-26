@@ -1,7 +1,10 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import { IsArray, IsBoolean, IsNumber, IsOptional, IsString, Max, Min } from 'class-validator';
-import { EstadoEntregaTarea } from '../entidades/entrega-tarea-lideres.entidad';
+import {
+  ArchivoEvidenciaTarea,
+  EstadoEntregaTarea,
+} from '../entidades/entrega-tarea-lideres.entidad';
 
 export class EntregarTareaLideresDto {
   @ApiPropertyOptional({ example: 2, description: 'ID del periodo de evaluación' })
@@ -66,6 +69,22 @@ export class EntregarTareaLideresDto {
   @IsOptional()
   @IsString()
   archivo_adjunto?: string;
+
+  @ApiPropertyOptional({
+    description: 'Lista de múltiples archivos de evidencia asociados a la entrega',
+    type: 'array',
+    items: { type: 'object' },
+  })
+  @IsOptional()
+  @IsArray()
+  archivos_evidencia?: ArchivoEvidenciaTarea[];
+
+  @ApiPropertyOptional({
+    description: 'Si es true, reemplaza los archivos existentes; por defecto (false) los acumula',
+  })
+  @IsOptional()
+  @IsBoolean()
+  reemplazar_archivos?: boolean;
 }
 
 export class RevisarEntregaLideresDto {

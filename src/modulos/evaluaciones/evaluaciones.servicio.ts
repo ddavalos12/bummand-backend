@@ -60,7 +60,11 @@ import {
   RevisarEntregaLideresDto,
   GuardarTareaCatalogoLideresDto,
 } from './dtos/escuela-lideres.dto';
-import { EntregaTareaLideres, EstadoEntregaTarea } from './entidades/entrega-tarea-lideres.entidad';
+import {
+  ArchivoEvidenciaTarea,
+  EntregaTareaLideres,
+  EstadoEntregaTarea,
+} from './entidades/entrega-tarea-lideres.entidad';
 import {
   DocumentoSemestralBecario,
   TipoDocumentoSemestral,
@@ -6122,6 +6126,58 @@ export class EvaluacionesServicio {
     throw new NotFoundException('No se encontró ningún becario registrado en la base de datos.');
   }
 
+  private normalizarArchivosEvidenciaEntrega(
+    entrega?: Partial<EntregaTareaLideres> | null,
+  ): ArchivoEvidenciaTarea[] {
+    if (!entrega) return [];
+    const crudos = Array.isArray(entrega.archivos_evidencia)
+      ? entrega.archivos_evidencia
+      : [];
+    const validos: ArchivoEvidenciaTarea[] = [];
+    const urls_vistas = new Set<string>();
+
+    for (let idx = 0; idx < crudos.length; idx++) {
+      const item = crudos[idx];
+      if (!item || typeof item !== 'object') continue;
+      const url = typeof item.url === 'string' ? item.url.trim() : '';
+      if (!url || urls_vistas.has(url)) continue;
+      urls_vistas.add(url);
+      validos.push({
+        id:
+          typeof item.id === 'string' && item.id.trim()
+            ? item.id.trim()
+            : `archivo-${entrega.id ?? 0}-${idx}`,
+        url,
+        nombre:
+          typeof item.nombre === 'string' && item.nombre.trim()
+            ? item.nombre.trim()
+            : 'Evidencia.pdf',
+        tamano: item.tamano ?? null,
+        fecha_subida: item.fecha_subida ?? null,
+      });
+    }
+
+    if (
+      validos.length === 0 &&
+      typeof entrega.archivo_evidencia_url === 'string' &&
+      entrega.archivo_evidencia_url.trim()
+    ) {
+      validos.push({
+        id: `legacy-${entrega.id ?? 0}`,
+        url: entrega.archivo_evidencia_url.trim(),
+        nombre: entrega.nombre_archivo?.trim() || 'Evidencia.pdf',
+        tamano: entrega.tamano_archivo ?? null,
+        fecha_subida: entrega.fecha_entrega
+          ? new Date(entrega.fecha_entrega).toISOString()
+          : entrega.created_at
+            ? new Date(entrega.created_at).toISOString()
+            : null,
+      });
+    }
+
+    return validos;
+  }
+
   async obtenerTareasEscuelaLideres(usuario: Usuario, becario_id?: number, periodo_id?: number) {
     let target_becario_id = becario_id;
     if (usuario?.rol === Rol.BECARIO) {
@@ -6193,6 +6249,8 @@ export class EvaluacionesServicio {
         const calif_100 = pts_obt !== null && Number(cat.ponderacion) > 0
           ? Math.round((pts_obt / Number(cat.ponderacion)) * 100)
           : null;
+        const archivos_evidencia = this.normalizarArchivosEvidenciaEntrega(entrega);
+        const archivo_principal = archivos_evidencia[0] ?? null;
 
         return {
           id: cat.numero,
@@ -6217,13 +6275,15 @@ export class EvaluacionesServicio {
           enlace_lectura,
           entrega_id: entrega.id,
           estado: entrega.estado,
-          archivo_evidencia_url: entrega.archivo_evidencia_url,
-          archivo_url: entrega.archivo_evidencia_url,
-          nombre_archivo: entrega.nombre_archivo,
-          archivo_nombre: entrega.nombre_archivo,
-          evidencia_nombre: entrega.nombre_archivo,
-          tamano_archivo: entrega.tamano_archivo,
-          archivo_tamano: entrega.tamano_archivo,
+          archivo_evidencia_url: archivo_principal?.url ?? entrega.archivo_evidencia_url,
+          archivo_url: archivo_principal?.url ?? entrega.archivo_evidencia_url,
+          nombre_archivo: archivo_principal?.nombre ?? entrega.nombre_archivo,
+          archivo_nombre: archivo_principal?.nombre ?? entrega.nombre_archivo,
+          evidencia_nombre: archivo_principal?.nombre ?? entrega.nombre_archivo,
+          tamano_archivo: archivo_principal?.tamano ?? entrega.tamano_archivo,
+          archivo_tamano: archivo_principal?.tamano ?? entrega.tamano_archivo,
+          archivos_evidencia,
+          cantidad_archivos: archivos_evidencia.length,
           comentario_becario: entrega.comentario_becario,
           comentario_estudiante: entrega.comentario_becario,
           puntaje_obtenido: pts_obt,
@@ -6265,6 +6325,8 @@ export class EvaluacionesServicio {
         evidencia_nombre: null,
         tamano_archivo: null,
         archivo_tamano: null,
+        archivos_evidencia: [],
+        cantidad_archivos: 0,
         comentario_becario: null,
         comentario_estudiante: null,
         puntaje_obtenido: null,
@@ -6381,6 +6443,8 @@ export class EvaluacionesServicio {
           archivo_nombre: null,
           tamano_archivo: null,
           archivo_tamano: null,
+          archivos_evidencia: [],
+          cantidad_archivos: 0,
           comentario_becario: null,
           puntaje_obtenido: null,
           calificacion_100: null,
@@ -6395,7 +6459,9 @@ export class EvaluacionesServicio {
       else if (entrega.estado === EstadoEntregaTarea.OBSERVADO) observadas++;
       else pendientes++;
 
-      if (entrega.archivo_evidencia_url) con_evidencia++;
+      const archivos_evidencia = this.normalizarArchivosEvidenciaEntrega(entrega);
+      const archivo_principal = archivos_evidencia[0] ?? null;
+      if (archivos_evidencia.length > 0) con_evidencia++;
 
       const ponderacion_base = Number(
         entrega.ponderacion_maxima || tarea_catalogo.ponderacion || 8.33,
@@ -6418,12 +6484,14 @@ export class EvaluacionesServicio {
         carrera,
         entrega_id: entrega.id,
         estado: entrega.estado,
-        archivo_evidencia_url: entrega.archivo_evidencia_url,
-        archivo_url: entrega.archivo_evidencia_url,
-        nombre_archivo: entrega.nombre_archivo,
-        archivo_nombre: entrega.nombre_archivo,
-        tamano_archivo: entrega.tamano_archivo,
-        archivo_tamano: entrega.tamano_archivo,
+        archivo_evidencia_url: archivo_principal?.url ?? entrega.archivo_evidencia_url,
+        archivo_url: archivo_principal?.url ?? entrega.archivo_evidencia_url,
+        nombre_archivo: archivo_principal?.nombre ?? entrega.nombre_archivo,
+        archivo_nombre: archivo_principal?.nombre ?? entrega.nombre_archivo,
+        tamano_archivo: archivo_principal?.tamano ?? entrega.tamano_archivo,
+        archivo_tamano: archivo_principal?.tamano ?? entrega.tamano_archivo,
+        archivos_evidencia,
+        cantidad_archivos: archivos_evidencia.length,
         comentario_becario: entrega.comentario_becario,
         puntaje_obtenido: pts_obt,
         calificacion_100: calif_100,
@@ -6518,10 +6586,43 @@ export class EvaluacionesServicio {
       ponderacion: 8.33,
     };
 
-    const archivo_url_final =
-      dto.archivo_evidencia_url || dto.enlace_externo || dto.archivo_adjunto || `/uploads/escuela-lideres/tarea-${tarea_numero}.pdf`;
-    const nombre_archivo_final =
-      dto.nombre_archivo || dto.archivo_adjunto || `Entrega_Tarea_${tarea_numero}.pdf`;
+    const ahora_iso = new Date().toISOString();
+    const archivos_entrantes: ArchivoEvidenciaTarea[] = [];
+    if (Array.isArray(dto.archivos_evidencia) && dto.archivos_evidencia.length > 0) {
+      for (let idx = 0; idx < dto.archivos_evidencia.length; idx++) {
+        const item = dto.archivos_evidencia[idx];
+        const url_item = typeof item?.url === 'string' ? item.url.trim() : '';
+        if (!url_item) continue;
+        archivos_entrantes.push({
+          id:
+            typeof item.id === 'string' && item.id.trim()
+              ? item.id.trim()
+              : `ev-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 7)}`,
+          url: url_item,
+          nombre:
+            typeof item.nombre === 'string' && item.nombre.trim()
+              ? item.nombre.trim()
+              : `Entrega_Tarea_${tarea_numero}.pdf`,
+          tamano: item.tamano ?? null,
+          fecha_subida: item.fecha_subida || ahora_iso,
+        });
+      }
+    }
+
+    if (archivos_entrantes.length === 0) {
+      const archivo_url_final =
+        dto.archivo_evidencia_url || dto.enlace_externo || dto.archivo_adjunto || `/uploads/escuela-lideres/tarea-${tarea_numero}.pdf`;
+      const nombre_archivo_final =
+        dto.nombre_archivo || dto.archivo_adjunto || `Entrega_Tarea_${tarea_numero}.pdf`;
+      archivos_entrantes.push({
+        id: `ev-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        url: archivo_url_final,
+        nombre: nombre_archivo_final,
+        tamano: dto.tamano_archivo || null,
+        fecha_subida: ahora_iso,
+      });
+    }
+
     const comentario_final =
       dto.comentario_becario || dto.respuesta_texto || dto.enlace_externo || null;
 
@@ -6534,6 +6635,7 @@ export class EvaluacionesServicio {
     });
 
     if (!entrega) {
+      const primero = archivos_entrantes[0];
       entrega = this.entrega_tarea_repo.create({
         becario_id,
         periodo_id,
@@ -6542,18 +6644,33 @@ export class EvaluacionesServicio {
         titulo_tarea: catalogo_item.titulo,
         ponderacion_maxima: catalogo_item.ponderacion,
         estado: EstadoEntregaTarea.ENTREGADO,
-        archivo_evidencia_url: archivo_url_final,
-        nombre_archivo: nombre_archivo_final,
-        tamano_archivo: dto.tamano_archivo || null,
+        archivo_evidencia_url: primero?.url ?? null,
+        nombre_archivo: primero?.nombre ?? null,
+        tamano_archivo: primero?.tamano ?? null,
+        archivos_evidencia: archivos_entrantes,
         comentario_becario: comentario_final,
         fecha_entrega: new Date(),
       });
     } else {
+      const existentes = dto.reemplazar_archivos
+        ? []
+        : this.normalizarArchivosEvidenciaEntrega(entrega);
+      const urls_existentes = new Set(existentes.map((a) => a.url));
+      const combinados = [...existentes];
+      for (const nuevo of archivos_entrantes) {
+        if (!urls_existentes.has(nuevo.url)) {
+          urls_existentes.add(nuevo.url);
+          combinados.push(nuevo);
+        }
+      }
+      const primero = combinados[0] ?? null;
+
       entrega.tarea_codigo = entrega.tarea_codigo || catalogo_item.codigo;
       entrega.titulo_tarea = entrega.titulo_tarea || catalogo_item.titulo;
-      entrega.archivo_evidencia_url = archivo_url_final;
-      entrega.nombre_archivo = nombre_archivo_final;
-      if (dto.tamano_archivo) entrega.tamano_archivo = dto.tamano_archivo;
+      entrega.archivos_evidencia = combinados;
+      entrega.archivo_evidencia_url = primero?.url ?? null;
+      entrega.nombre_archivo = primero?.nombre ?? null;
+      entrega.tamano_archivo = primero?.tamano ?? null;
       if (comentario_final) entrega.comentario_becario = comentario_final;
       if (usuario?.rol === Rol.BECARIO || entrega.estado !== EstadoEntregaTarea.REVISADO) {
         entrega.estado = EstadoEntregaTarea.ENTREGADO;
@@ -6568,8 +6685,197 @@ export class EvaluacionesServicio {
       becario_id,
       tarea_numero,
       entrega_id: guardada.id,
+      cantidad_archivos: this.normalizarArchivosEvidenciaEntrega(guardada).length,
     });
     return guardada;
+  }
+
+  async eliminarArchivoEvidenciaTareaEscuelaLideres(parametros: {
+    tarea_numero: number;
+    becario_id: number;
+    periodo_id?: number;
+    archivo_id?: string;
+    url?: string;
+    usuario: Usuario;
+  }) {
+    if (!this.entrega_tarea_repo) {
+      throw new BadRequestException('Repositorio de entregas de Escuela de Líderes no disponible');
+    }
+
+    const becario_id = await this.resolverBecarioIdReal(parametros.becario_id);
+    if (esRolMentor(parametros.usuario?.rol) && this.becario_repo) {
+      const ids_permitidos = await obtenerIdsBecariosDesignadosMentor(
+        this.becario_repo,
+        parametros.usuario,
+        parametros.usuario.id,
+      );
+      if (ids_permitidos.size > 0 && !ids_permitidos.has(becario_id)) {
+        throw new ForbiddenException(
+          'Solo puede eliminar archivos de sus becarios asignados.',
+        );
+      }
+    }
+
+    let periodo_id = parametros.periodo_id;
+    if (!periodo_id) {
+      const p_activo = await this.obtenerPeriodoAbiertoVigente();
+      if (p_activo) periodo_id = p_activo.id;
+    }
+    if (!periodo_id) periodo_id = 2;
+
+    const entrega = await this.entrega_tarea_repo.findOne({
+      where: {
+        becario_id,
+        periodo_id,
+        tarea_numero: parametros.tarea_numero,
+      },
+    });
+    if (!entrega) {
+      throw new NotFoundException(
+        `No existe entrega registrada para el becario #${becario_id} en la tarea #${parametros.tarea_numero}.`,
+      );
+    }
+
+    const archivos_actuales = this.normalizarArchivosEvidenciaEntrega(entrega);
+    if (archivos_actuales.length === 0) {
+      throw new NotFoundException('La entrega no tiene archivos PDF registrados para eliminar.');
+    }
+
+    const objetivo_id = (parametros.archivo_id || '').trim();
+    const objetivo_url = (parametros.url || '').trim();
+    const indice = archivos_actuales.findIndex(
+      (a) =>
+        (objetivo_id && a.id === objetivo_id) ||
+        (objetivo_url && a.url === objetivo_url),
+    );
+    if (indice === -1) {
+      throw new NotFoundException('No se encontró el archivo especificado dentro de la entrega.');
+    }
+
+    const [eliminado] = archivos_actuales.splice(indice, 1);
+    const archivo_eliminado_storage =
+      (await this.almacenamiento_servicio?.eliminarArchivoPorUrl(eliminado.url)) ?? false;
+
+    const primero = archivos_actuales[0] ?? null;
+    entrega.archivos_evidencia = archivos_actuales;
+    entrega.archivo_evidencia_url = primero?.url ?? null;
+    entrega.nombre_archivo = primero?.nombre ?? null;
+    entrega.tamano_archivo = primero?.tamano ?? null;
+
+    if (archivos_actuales.length === 0) {
+      entrega.estado = EstadoEntregaTarea.PENDIENTE;
+      entrega.fecha_entrega = null;
+    }
+
+    const guardada = await this.entrega_tarea_repo.save(entrega);
+    this.tiempo_real_gateway?.notificarEvaluacion({
+      accion: 'tarea_lideres_archivo_eliminado',
+      modulo_id: 4,
+      becario_id,
+      tarea_numero: parametros.tarea_numero,
+      entrega_id: guardada.id,
+      cantidad_archivos: archivos_actuales.length,
+    });
+
+    return {
+      eliminado: true,
+      archivo_eliminado: eliminado,
+      archivo_eliminado_storage,
+      archivos_restantes: archivos_actuales,
+      cantidad_archivos: archivos_actuales.length,
+      estado: guardada.estado,
+      entrega: guardada,
+      mensaje:
+        archivos_actuales.length === 0
+          ? `Se eliminó "${eliminado.nombre}" y la entrega volvió a estado pendiente.`
+          : `Se eliminó "${eliminado.nombre}". Quedan ${archivos_actuales.length} archivo(s) adjunto(s).`,
+    };
+  }
+
+  async eliminarTodosArchivosEvidenciaTareaEscuelaLideres(parametros: {
+    tarea_numero: number;
+    becario_id: number;
+    periodo_id?: number;
+    usuario: Usuario;
+  }) {
+    if (!this.entrega_tarea_repo) {
+      throw new BadRequestException('Repositorio de entregas de Escuela de Líderes no disponible');
+    }
+
+    const becario_id = await this.resolverBecarioIdReal(parametros.becario_id);
+    if (esRolMentor(parametros.usuario?.rol) && this.becario_repo) {
+      const ids_permitidos = await obtenerIdsBecariosDesignadosMentor(
+        this.becario_repo,
+        parametros.usuario,
+        parametros.usuario.id,
+      );
+      if (ids_permitidos.size > 0 && !ids_permitidos.has(becario_id)) {
+        throw new ForbiddenException(
+          'Solo puede eliminar archivos de sus becarios asignados.',
+        );
+      }
+    }
+
+    let periodo_id = parametros.periodo_id;
+    if (!periodo_id) {
+      const p_activo = await this.obtenerPeriodoAbiertoVigente();
+      if (p_activo) periodo_id = p_activo.id;
+    }
+    if (!periodo_id) periodo_id = 2;
+
+    const entrega = await this.entrega_tarea_repo.findOne({
+      where: {
+        becario_id,
+        periodo_id,
+        tarea_numero: parametros.tarea_numero,
+      },
+    });
+    if (!entrega) {
+      throw new NotFoundException(
+        `No existe entrega registrada para el becario #${becario_id} en la tarea #${parametros.tarea_numero}.`,
+      );
+    }
+
+    const archivos_actuales = this.normalizarArchivosEvidenciaEntrega(entrega);
+    const urls_a_borrar = Array.from(
+      new Set([
+        ...archivos_actuales.map((a) => a.url),
+        ...(entrega.archivo_evidencia_url ? [entrega.archivo_evidencia_url] : []),
+      ]),
+    );
+
+    let archivos_eliminados_storage = 0;
+    for (const url of urls_a_borrar) {
+      const ok =
+        (await this.almacenamiento_servicio?.eliminarArchivoPorUrl(url)) ?? false;
+      if (ok) archivos_eliminados_storage++;
+    }
+
+    entrega.archivos_evidencia = [];
+    entrega.archivo_evidencia_url = null;
+    entrega.nombre_archivo = null;
+    entrega.tamano_archivo = null;
+    entrega.estado = EstadoEntregaTarea.PENDIENTE;
+    entrega.fecha_entrega = null;
+
+    const guardada = await this.entrega_tarea_repo.save(entrega);
+    this.tiempo_real_gateway?.notificarEvaluacion({
+      accion: 'tarea_lideres_archivos_reiniciados',
+      modulo_id: 4,
+      becario_id,
+      tarea_numero: parametros.tarea_numero,
+      entrega_id: guardada.id,
+      cantidad_archivos: 0,
+    });
+
+    return {
+      eliminado: true,
+      cantidad_eliminados: urls_a_borrar.length,
+      archivos_eliminados_storage,
+      estado: guardada.estado,
+      entrega: guardada,
+      mensaje: `Se eliminaron ${urls_a_borrar.length} archivo(s) de la Tarea #${parametros.tarea_numero} y quedó pendiente para volver a subir.`,
+    };
   }
 
   async revisarTareaPorNumeroEscuelaLideres(

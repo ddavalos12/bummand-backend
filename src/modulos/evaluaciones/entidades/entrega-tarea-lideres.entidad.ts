@@ -19,6 +19,14 @@ export enum EstadoEntregaTarea {
   OBSERVADO = 'observado',
 }
 
+export interface ArchivoEvidenciaTarea {
+  id: string;
+  url: string;
+  nombre: string;
+  tamano?: string | null;
+  fecha_subida?: string | null;
+}
+
 @Entity('entregas_tareas_lideres')
 @Unique(['becario_id', 'periodo_id', 'tarea_numero'])
 export class EntregaTareaLideres {
@@ -48,6 +56,13 @@ export class EntregaTareaLideres {
 
   @Column({ name: 'tamano_archivo', type: 'varchar', length: 50, nullable: true })
   tamano_archivo: string | null;
+
+  @Column({
+    name: 'archivos_evidencia',
+    type: 'jsonb',
+    default: () => "'[]'::jsonb",
+  })
+  archivos_evidencia: ArchivoEvidenciaTarea[];
 
   @Column({ name: 'comentario_becario', type: 'text', nullable: true })
   comentario_becario: string | null;

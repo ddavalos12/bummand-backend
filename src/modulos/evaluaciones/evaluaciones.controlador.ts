@@ -1406,7 +1406,7 @@ export class EvaluacionesControlador {
   @UseInterceptors(AnyFilesInterceptor(opciones_subida_evaluaciones))
   @ApiConsumes('multipart/form-data')
   @ApiOperation({
-    summary: 'Alias APK/Web: Subir evidencia documental de una tarea específica de Escuela de Líderes',
+    summary: 'Alias APK/Web: Subir uno o múltiples archivos de evidencia documental de una tarea específica de Escuela de Líderes',
   })
   async subirEvidenciaTareaPorNumeroLideres(
     @Param('numero', ParseIntPipe) numero: number,
@@ -1414,9 +1414,9 @@ export class EvaluacionesControlador {
     @Body() body: any,
     @UsuarioActual() usuario: Usuario,
   ) {
-    const archivo = Array.isArray(archivos) && archivos.length > 0 ? archivos[0] : null;
-    if (!archivo) {
-      throw new BadRequestException('Se requiere adjuntar un archivo de evidencia');
+    const lista_archivos = Array.isArray(archivos) ? archivos.filter(Boolean) : [];
+    if (lista_archivos.length === 0) {
+      throw new BadRequestException('Se requiere adjuntar al menos un archivo de evidencia');
     }
     const becario_id_body = body?.becario_id ? Number(body.becario_id) : undefined;
     if (
@@ -1427,35 +1427,131 @@ export class EvaluacionesControlador {
         'Se requiere especificar becario_id para subir la evidencia en nombre del becario.',
       );
     }
-    const resultado = await this.almacenamiento_servicio.guardarArchivo(
-      archivo,
-      'escuela-lideres',
-      'ceti',
-    );
-    const url = resultado.url;
-    const tamano_archivo =
-      archivo.size >= 1024 * 1024
-        ? `${(archivo.size / (1024 * 1024)).toFixed(1)} MB`
-        : `${Math.max(1, Math.round(archivo.size / 1024))} KB`;
+
+    const normalizarNombreArchivo = (nombre_crudo?: string): string => {
+      const base = String(nombre_crudo || `Entrega_Tarea_${numero}.pdf`).trim();
+      if (/[ÃÂ]/.test(base)) {
+        try {
+          const decodificado = Buffer.from(base, 'latin1').toString('utf8');
+          if (!decodificado.includes('\ufffd')) return decodificado;
+        } catch {
+          // conservar original
+        }
+      }
+      return base;
+    };
+
+    const ahora_iso = new Date().toISOString();
+    const archivos_subidos: Array<{
+      id: string;
+      url: string;
+      nombre: string;
+      tamano: string;
+      fecha_subida: string;
+    }> = [];
+
+    for (let idx = 0; idx < lista_archivos.length; idx++) {
+      const archivo = lista_archivos[idx];
+      const resultado = await this.almacenamiento_servicio.guardarArchivo(
+        archivo,
+        'escuela-lideres',
+        'ceti',
+      );
+      const tamano_archivo =
+        archivo.size >= 1024 * 1024
+          ? `${(archivo.size / (1024 * 1024)).toFixed(1)} MB`
+          : `${Math.max(1, Math.round(archivo.size / 1024))} KB`;
+      archivos_subidos.push({
+        id: `ev-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 7)}`,
+        url: resultado.url,
+        nombre: normalizarNombreArchivo(archivo.originalname),
+        tamano: tamano_archivo,
+        fecha_subida: ahora_iso,
+      });
+    }
+
+    const primero = archivos_subidos[0];
+    const reemplazar_archivos =
+      body?.reemplazar === true ||
+      body?.reemplazar === 'true' ||
+      body?.reemplazar_archivos === true ||
+      body?.reemplazar_archivos === 'true';
+
     const entrega = await this.evaluaciones_servicio.entregarTareaEscuelaLideres(
       {
         tarea_numero: numero,
         becario_id: becario_id_body,
         periodo_id: body?.periodo_id ? Number(body.periodo_id) : undefined,
-        archivo_evidencia_url: url,
-        nombre_archivo: archivo.originalname,
-        tamano_archivo,
+        archivo_evidencia_url: primero.url,
+        nombre_archivo: primero.nombre,
+        tamano_archivo: primero.tamano,
+        archivos_evidencia: archivos_subidos,
+        reemplazar_archivos,
         comentario_becario: body?.comentario_becario || body?.comentario,
       },
       usuario,
     );
     return {
-      url,
-      archivo_evidencia_url: url,
-      nombre_archivo: archivo.originalname,
-      tamano_archivo,
+      url: primero.url,
+      archivo_evidencia_url: primero.url,
+      nombre_archivo: primero.nombre,
+      tamano_archivo: primero.tamano,
+      archivos_subidos,
+      archivos_evidencia: entrega.archivos_evidencia || archivos_subidos,
       entrega,
     };
+  }
+
+  @Roles(Rol.ADMINISTRADOR, Rol.SUPERVISOR)
+  @Delete('escuela-lideres/tarea/:numero/becario/:becarioId/archivo')
+  @ApiOperation({
+    summary: 'Eliminar un PDF específico de la entrega de Escuela de Líderes de un becario',
+    description: 'Elimina el archivo indicado de la entrega y del almacenamiento R2; si era el último archivo, la tarea vuelve a estado pendiente.',
+  })
+  @ApiParam({ name: 'numero', description: 'Número de tarea CETI', type: Number })
+  @ApiParam({ name: 'becarioId', description: 'ID del becario', type: Number })
+  @ApiQuery({ name: 'archivo_id', required: false, description: 'ID del archivo dentro de archivos_evidencia' })
+  @ApiQuery({ name: 'url', required: false, description: 'URL del archivo a eliminar' })
+  @ApiQuery({ name: 'periodo_id', required: false, description: 'ID del periodo académico' })
+  eliminarArchivoEvidenciaTareaLideres(
+    @Param('numero', ParseIntPipe) numero: number,
+    @Param('becarioId', ParseIntPipe) becario_id: number,
+    @UsuarioActual() usuario: Usuario,
+    @Query('archivo_id') archivo_id?: string,
+    @Query('url') url?: string,
+    @Query('periodo_id') periodo_id?: number,
+  ) {
+    return this.evaluaciones_servicio.eliminarArchivoEvidenciaTareaEscuelaLideres({
+      tarea_numero: numero,
+      becario_id,
+      periodo_id: periodo_id ? Number(periodo_id) : undefined,
+      archivo_id,
+      url,
+      usuario,
+    });
+  }
+
+  @Roles(Rol.ADMINISTRADOR, Rol.SUPERVISOR)
+  @Delete('escuela-lideres/tarea/:numero/becario/:becarioId/archivos')
+  @ApiOperation({
+    summary: 'Eliminar todos los PDFs subidos de una tarea de Escuela de Líderes para un becario',
+    description: 'Elimina todos los archivos de evidencia de la tarea del becario en BD y R2 y la deja pendiente para volver a subir.',
+  })
+  @ApiParam({ name: 'numero', description: 'Número de tarea CETI', type: Number })
+  @ApiParam({ name: 'becarioId', description: 'ID del becario', type: Number })
+  @ApiQuery({ name: 'periodo_id', required: false, description: 'ID del periodo académico' })
+  eliminarTodosArchivosEvidenciaTareaLideres(
+    @Param('numero', ParseIntPipe) numero: number,
+    @Param('becarioId', ParseIntPipe) becario_id: number,
+    @UsuarioActual() usuario: Usuario,
+    @Query('periodo_id') periodo_id?: number,
+  ) {
+    return this.evaluaciones_servicio.eliminarTodosArchivosEvidenciaTareaEscuelaLideres({
+      tarea_numero: numero,
+      becario_id,
+      periodo_id: periodo_id ? Number(periodo_id) : undefined,
+      usuario,
+    });
   }
 
   @Roles(Rol.BECARIO, Rol.SUPERVISOR, Rol.ADMINISTRADOR)
