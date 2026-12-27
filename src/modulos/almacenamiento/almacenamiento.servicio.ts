@@ -250,6 +250,238 @@ export class AlmacenamientoServicio implements OnModuleInit {
     };
   }
 
+  async guardarFragmentoTemporal(
+    upload_id: string,
+    indice: number,
+    buffer: Buffer,
+  ): Promise<{ clave: string; bytes: number; modo: ModoAlmacenamiento }> {
+    const id_limpio = (upload_id || '').trim();
+    if (!/^[a-zA-Z0-9_-]{6,64}$/.test(id_limpio)) {
+      throw new BadRequestException('Identificador de subida fragmentada inválido.');
+    }
+    if (!Number.isInteger(indice) || indice < 0 || indice >= 50) {
+      throw new BadRequestException('Índice de fragmento inválido (debe estar entre 0 y 49).');
+    }
+    if (!Buffer.isBuffer(buffer) || buffer.length === 0) {
+      throw new BadRequestException('El fragmento recibido está vacío.');
+    }
+
+    await this.asegurarRespaldoR2Cargado();
+    const nombre_parte = `${String(indice).padStart(5, '0')}.part`;
+    const clave = `_chunks/${id_limpio}/${nombre_parte}`;
+    const modo = this.obtenerModoActual();
+
+    if (modo === 'r2' && this.tieneCredencialesR2()) {
+      try {
+        const cliente = this.obtenerClienteR2();
+        const nombre_bucket = (process.env.R2_BUCKET_NAME || '').trim();
+        await cliente.send(
+          new PutObjectCommand({
+            Bucket: nombre_bucket,
+            Key: clave,
+            Body: buffer,
+            ContentType: 'application/octet-stream',
+          }),
+        );
+        return { clave, bytes: buffer.length, modo: 'r2' };
+      } catch (error) {
+        this.registrador.warn(
+          `Error guardando fragmento ${clave} en R2 (${error instanceof Error ? error.message : 'desconocido'}); intentando respaldo.`,
+        );
+      }
+    }
+
+    if (this.tieneCredencialesSupabase()) {
+      try {
+        await this.guardarEnSupabase(clave, buffer, 'application/octet-stream');
+        return { clave, bytes: buffer.length, modo: 'supabase' };
+      } catch (error) {
+        this.registrador.warn(
+          `Error guardando fragmento ${clave} en Supabase (${error instanceof Error ? error.message : 'desconocido'}); usando respaldo local.`,
+        );
+      }
+    }
+
+    const directorio_destino = path.join(
+      this.obtenerDirectorioBaseLocal(),
+      '_chunks',
+      id_limpio,
+    );
+    if (!fs.existsSync(directorio_destino)) {
+      fs.mkdirSync(directorio_destino, { recursive: true });
+    }
+    fs.writeFileSync(path.join(directorio_destino, nombre_parte), buffer);
+    return { clave, bytes: buffer.length, modo: 'local' };
+  }
+
+  private async leerFragmentoTemporal(
+    upload_id: string,
+    indice: number,
+  ): Promise<Buffer> {
+    const nombre_parte = `${String(indice).padStart(5, '0')}.part`;
+    const clave = `_chunks/${upload_id}/${nombre_parte}`;
+
+    if (this.tieneCredencialesR2()) {
+      try {
+        const cliente = this.obtenerClienteR2();
+        const nombre_bucket = (process.env.R2_BUCKET_NAME || '').trim();
+        const respuesta = await cliente.send(
+          new GetObjectCommand({
+            Bucket: nombre_bucket,
+            Key: clave,
+          }),
+        );
+        if (respuesta.Body) {
+          const bytes = await respuesta.Body.transformToByteArray();
+          return Buffer.from(bytes);
+        }
+      } catch {
+        // Intentar siguientes respaldos
+      }
+    }
+
+    if (this.tieneCredencialesSupabase()) {
+      const desde_supabase = await this.obtenerDeSupabase(
+        clave,
+        'application/octet-stream',
+        nombre_parte,
+      );
+      if (desde_supabase) {
+        return desde_supabase.buffer;
+      }
+    }
+
+    const ruta_local = path.join(
+      this.obtenerDirectorioBaseLocal(),
+      '_chunks',
+      upload_id,
+      nombre_parte,
+    );
+    if (fs.existsSync(ruta_local) && fs.statSync(ruta_local).isFile()) {
+      return fs.readFileSync(ruta_local);
+    }
+
+    throw new NotFoundException(
+      `No se encontró el fragmento #${indice + 1} de la subida ${upload_id}. Reintente cargar el archivo.`,
+    );
+  }
+
+  private async eliminarFragmentoTemporal(
+    upload_id: string,
+    indice: number,
+  ): Promise<void> {
+    const nombre_parte = `${String(indice).padStart(5, '0')}.part`;
+    const clave = `_chunks/${upload_id}/${nombre_parte}`;
+
+    if (this.tieneCredencialesR2()) {
+      try {
+        const cliente = this.obtenerClienteR2();
+        const nombre_bucket = (process.env.R2_BUCKET_NAME || '').trim();
+        await cliente.send(
+          new DeleteObjectCommand({
+            Bucket: nombre_bucket,
+            Key: clave,
+          }),
+        );
+      } catch {
+        // Limpieza best-effort
+      }
+    }
+
+    if (this.tieneCredencialesSupabase()) {
+      try {
+        const { url, clave_api, bucket } = this.obtenerConfiguracionSupabase();
+        await fetch(
+          `${url}/storage/v1/object/${encodeURIComponent(bucket)}/${clave}`,
+          {
+            method: 'DELETE',
+            headers: {
+              apikey: clave_api,
+              Authorization: `Bearer ${clave_api}`,
+            },
+          },
+        );
+      } catch {
+        // Limpieza best-effort
+      }
+    }
+
+    try {
+      const ruta_local = path.join(
+        this.obtenerDirectorioBaseLocal(),
+        '_chunks',
+        upload_id,
+        nombre_parte,
+      );
+      if (fs.existsSync(ruta_local)) {
+        fs.unlinkSync(ruta_local);
+      }
+    } catch {
+      // Limpieza best-effort
+    }
+  }
+
+  async ensamblarFragmentosYGuardar(parametros: {
+    upload_id: string;
+    total_fragmentos: number;
+    nombre_original: string;
+    tipo_mime?: string;
+    carpeta: string;
+    prefijo: string;
+    max_bytes?: number;
+  }): Promise<ResultadoGuardarArchivo & { tamano_bytes: number }> {
+    const id_limpio = (parametros.upload_id || '').trim();
+    if (!/^[a-zA-Z0-9_-]{6,64}$/.test(id_limpio)) {
+      throw new BadRequestException('Identificador de subida fragmentada inválido.');
+    }
+    const total = Number(parametros.total_fragmentos);
+    if (!Number.isInteger(total) || total < 1 || total > 50) {
+      throw new BadRequestException('Cantidad total de fragmentos inválida (1 a 50).');
+    }
+
+    await this.asegurarRespaldoR2Cargado();
+    const limite_bytes = parametros.max_bytes ?? 25 * 1024 * 1024;
+    const partes = await Promise.all(
+      Array.from({ length: total }, (_, idx) =>
+        this.leerFragmentoTemporal(id_limpio, idx),
+      ),
+    );
+
+    const tamano_bytes = partes.reduce((acc, buf) => acc + buf.length, 0);
+    if (tamano_bytes <= 0) {
+      throw new BadRequestException('El archivo ensamblado está vacío.');
+    }
+    if (tamano_bytes > limite_bytes) {
+      throw new BadRequestException(
+        `El archivo supera el límite máximo permitido de ${Math.round(limite_bytes / (1024 * 1024))} MB.`,
+      );
+    }
+
+    const buffer_completo = Buffer.concat(partes, tamano_bytes);
+    const resultado = await this.guardarArchivo(
+      {
+        originalname: parametros.nombre_original,
+        mimetype: parametros.tipo_mime,
+        size: tamano_bytes,
+        buffer: buffer_completo,
+      },
+      parametros.carpeta,
+      parametros.prefijo,
+    );
+
+    // Limpieza en paralelo de los fragmentos temporales
+    await Promise.allSettled(
+      Array.from({ length: total }, (_, idx) =>
+        this.eliminarFragmentoTemporal(id_limpio, idx),
+      ),
+    );
+
+    return {
+      ...resultado,
+      tamano_bytes,
+    };
+  }
+
   async obtenerArchivo(
     carpeta: string,
     nombre: string,

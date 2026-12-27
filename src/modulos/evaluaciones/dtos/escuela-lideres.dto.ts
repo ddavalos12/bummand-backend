@@ -222,7 +222,12 @@ export class GuardarTareaCatalogoLideresDto {
 
   @IsOptional()
   @IsArray()
-  lecturas_pdf?: Array<{ nombre: string; url: string; tamano?: string }>;
+  lecturas_pdf?: Array<{
+    nombre: string;
+    url: string;
+    tamano?: string;
+    fecha_subida?: string;
+  }>;
 
   @IsOptional()
   @IsArray()

@@ -1303,11 +1303,13 @@ export class EvaluacionesControlador {
       return base;
     };
 
+    const ahora_iso = new Date().toISOString();
     const subidos: Array<{
       url: string;
       nombre: string;
       tamano: number;
       tamano_legible: string;
+      fecha_subida: string;
     }> = [];
 
     for (const archivo of lista_archivos) {
@@ -1325,6 +1327,7 @@ export class EvaluacionesControlador {
         nombre: normalizarNombre(archivo.originalname),
         tamano: archivo.size,
         tamano_legible,
+        fecha_subida: ahora_iso,
       });
     }
 
@@ -1335,7 +1338,81 @@ export class EvaluacionesControlador {
       nombre: primero.nombre,
       tamano: primero.tamano,
       tamano_legible: primero.tamano_legible,
+      fecha_subida: primero.fecha_subida,
       archivos: subidos,
+    };
+  }
+
+  @Roles(Rol.SUPERVISOR, Rol.ADMINISTRADOR)
+  @Post('escuela-lideres/catalogo-tareas/lectura-fragmento')
+  @UseInterceptors(AnyFilesInterceptor(opciones_subida_evaluaciones))
+  @ApiConsumes('multipart/form-data')
+  @ApiOperation({
+    summary: 'Subir un fragmento (< 3.5 MB) de un archivo grande de material de lectura',
+  })
+  async subirFragmentoLecturaCatalogoLideres(
+    @UploadedFiles() archivos: any[],
+    @Body() body: any,
+  ) {
+    const fragmento = Array.isArray(archivos) ? archivos.find(Boolean) : null;
+    if (!fragmento || !Buffer.isBuffer(fragmento.buffer)) {
+      throw new BadRequestException('Se requiere adjuntar el fragmento binario.');
+    }
+    const upload_id = String(body?.upload_id || '').trim();
+    const indice = Number(body?.indice);
+    const resultado = await this.almacenamiento_servicio.guardarFragmentoTemporal(
+      upload_id,
+      indice,
+      fragmento.buffer,
+    );
+    return { exito: true, upload_id, indice, bytes: resultado.bytes };
+  }
+
+  @Roles(Rol.SUPERVISOR, Rol.ADMINISTRADOR)
+  @Post('escuela-lideres/catalogo-tareas/lectura-completar')
+  @ApiOperation({
+    summary: 'Ensamblar fragmentos de un archivo de material de lectura y guardarlo en R2',
+  })
+  async completarFragmentoLecturaCatalogoLideres(@Body() body: any) {
+    const upload_id = String(body?.upload_id || '').trim();
+    const total_fragmentos = Number(body?.total_fragmentos);
+    const nombre_crudo = String(body?.nombre_archivo || 'Material_Lectura.pdf').trim();
+    const nombre_limpio = /[ÃÂ]/.test(nombre_crudo)
+      ? (() => {
+          try {
+            const dec = Buffer.from(nombre_crudo, 'latin1').toString('utf8');
+            return dec.includes('\ufffd') ? nombre_crudo : dec;
+          } catch {
+            return nombre_crudo;
+          }
+        })()
+      : nombre_crudo;
+
+    const resultado = await this.almacenamiento_servicio.ensamblarFragmentosYGuardar({
+      upload_id,
+      total_fragmentos,
+      nombre_original: nombre_limpio,
+      tipo_mime: body?.tipo_mime ? String(body.tipo_mime) : undefined,
+      carpeta: 'escuela-lideres',
+      prefijo: 'ceti',
+      max_bytes: LIMITE_TAMANO_ARCHIVO_EVALUACION_BYTES,
+    });
+    const tamano_legible =
+      resultado.tamano_bytes >= 1024 * 1024
+        ? `${(resultado.tamano_bytes / (1024 * 1024)).toFixed(1)} MB`
+        : `${Math.max(1, Math.round(resultado.tamano_bytes / 1024))} KB`;
+    const fecha_subida = new Date().toISOString();
+    const item = {
+      url: resultado.url,
+      nombre: nombre_limpio,
+      tamano: resultado.tamano_bytes,
+      tamano_legible,
+      fecha_subida,
+    };
+    return {
+      exito: true,
+      ...item,
+      archivos: [item],
     };
   }
 
@@ -1551,13 +1628,135 @@ export class EvaluacionesControlador {
       archivo_evidencia_url: primero.url,
       nombre_archivo: primero.nombre,
       tamano_archivo: primero.tamano,
+      fecha_subida: primero.fecha_subida,
       archivos_subidos,
       archivos_evidencia: entrega.archivos_evidencia || archivos_subidos,
       entrega,
     };
   }
 
-  @Roles(Rol.ADMINISTRADOR, Rol.SUPERVISOR)
+  @Roles(Rol.BECARIO, Rol.SUPERVISOR, Rol.ADMINISTRADOR)
+  @Post('escuela-lideres/tarea/:numero/evidencia/fragmento')
+  @UseInterceptors(AnyFilesInterceptor(opciones_subida_evaluaciones))
+  @ApiConsumes('multipart/form-data')
+  @ApiOperation({
+    summary: 'Subir un fragmento (< 3.5 MB) de una evidencia grande para evitar límites de payload en servidor',
+  })
+  async subirFragmentoEvidenciaTareaLideres(
+    @Param('numero', ParseIntPipe) _numero: number,
+    @UploadedFiles() archivos: any[],
+    @Body() body: any,
+  ) {
+    const fragmento = Array.isArray(archivos) ? archivos.find(Boolean) : null;
+    if (!fragmento || !Buffer.isBuffer(fragmento.buffer)) {
+      throw new BadRequestException('Se requiere adjuntar el fragmento del archivo.');
+    }
+    const upload_id = String(body?.upload_id || '').trim();
+    const indice = Number(body?.indice);
+    const resultado = await this.almacenamiento_servicio.guardarFragmentoTemporal(
+      upload_id,
+      indice,
+      fragmento.buffer,
+    );
+    return {
+      exito: true,
+      upload_id,
+      indice,
+      bytes: resultado.bytes,
+    };
+  }
+
+  @Roles(Rol.BECARIO, Rol.SUPERVISOR, Rol.ADMINISTRADOR)
+  @Post('escuela-lideres/tarea/:numero/evidencia/completar')
+  @ApiOperation({
+    summary: 'Ensamblar fragmentos subidos de una evidencia de Escuela de Líderes y asociarla a la entrega',
+  })
+  async completarEvidenciaFragmentadaTareaLideres(
+    @Param('numero', ParseIntPipe) numero: number,
+    @Body() body: any,
+    @UsuarioActual() usuario: Usuario,
+  ) {
+    const becario_id_body = body?.becario_id ? Number(body.becario_id) : undefined;
+    if (
+      usuario?.rol !== Rol.BECARIO &&
+      (!becario_id_body || !Number.isFinite(becario_id_body) || becario_id_body <= 0)
+    ) {
+      throw new BadRequestException(
+        'Se requiere especificar becario_id para subir la evidencia en nombre del becario.',
+      );
+    }
+
+    const upload_id = String(body?.upload_id || '').trim();
+    const total_fragmentos = Number(body?.total_fragmentos);
+    const nombre_crudo = String(body?.nombre_archivo || `Entrega_Tarea_${numero}.pdf`).trim();
+    const nombre_limpio = /[ÃÂ]/.test(nombre_crudo)
+      ? (() => {
+          try {
+            const dec = Buffer.from(nombre_crudo, 'latin1').toString('utf8');
+            return dec.includes('\ufffd') ? nombre_crudo : dec;
+          } catch {
+            return nombre_crudo;
+          }
+        })()
+      : nombre_crudo;
+
+    const resultado = await this.almacenamiento_servicio.ensamblarFragmentosYGuardar({
+      upload_id,
+      total_fragmentos,
+      nombre_original: nombre_limpio,
+      tipo_mime: body?.tipo_mime ? String(body.tipo_mime) : undefined,
+      carpeta: 'escuela-lideres',
+      prefijo: 'ceti',
+      max_bytes: LIMITE_TAMANO_ARCHIVO_EVALUACION_BYTES,
+    });
+
+    const tamano_archivo =
+      resultado.tamano_bytes >= 1024 * 1024
+        ? `${(resultado.tamano_bytes / (1024 * 1024)).toFixed(1)} MB`
+        : `${Math.max(1, Math.round(resultado.tamano_bytes / 1024))} KB`;
+    const ahora_iso = new Date().toISOString();
+    const archivo_subido = {
+      id: `ev-${Date.now()}-0-${Math.random().toString(36).slice(2, 7)}`,
+      url: resultado.url,
+      nombre: nombre_limpio,
+      tamano: tamano_archivo,
+      fecha_subida: ahora_iso,
+    };
+
+    const reemplazar_archivos =
+      body?.reemplazar === true ||
+      body?.reemplazar === 'true' ||
+      body?.reemplazar_archivos === true ||
+      body?.reemplazar_archivos === 'true';
+
+    const entrega = await this.evaluaciones_servicio.entregarTareaEscuelaLideres(
+      {
+        tarea_numero: numero,
+        becario_id: becario_id_body,
+        periodo_id: body?.periodo_id ? Number(body.periodo_id) : undefined,
+        archivo_evidencia_url: archivo_subido.url,
+        nombre_archivo: archivo_subido.nombre,
+        tamano_archivo: archivo_subido.tamano,
+        archivos_evidencia: [archivo_subido],
+        reemplazar_archivos,
+        comentario_becario: body?.comentario_becario || body?.comentario,
+      },
+      usuario,
+    );
+
+    return {
+      url: archivo_subido.url,
+      archivo_evidencia_url: archivo_subido.url,
+      nombre_archivo: archivo_subido.nombre,
+      tamano_archivo: archivo_subido.tamano,
+      fecha_subida: archivo_subido.fecha_subida,
+      archivos_subidos: [archivo_subido],
+      archivos_evidencia: entrega.archivos_evidencia || [archivo_subido],
+      entrega,
+    };
+  }
+
+  @Roles(Rol.BECARIO, Rol.ADMINISTRADOR, Rol.SUPERVISOR)
   @Delete('escuela-lideres/tarea/:numero/becario/:becarioId/archivo')
   @ApiOperation({
     summary: 'Eliminar un PDF específico de la entrega de Escuela de Líderes de un becario',

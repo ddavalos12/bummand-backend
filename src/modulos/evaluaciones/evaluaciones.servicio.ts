@@ -6702,8 +6702,19 @@ export class EvaluacionesServicio {
       throw new BadRequestException('Repositorio de entregas de Escuela de Líderes no disponible');
     }
 
-    const becario_id = await this.resolverBecarioIdReal(parametros.becario_id);
-    if (esRolMentor(parametros.usuario?.rol) && this.becario_repo) {
+    const becario_id =
+      parametros.usuario?.rol === Rol.BECARIO
+        ? await this.resolverBecarioIdReal(parametros.usuario.id)
+        : await this.resolverBecarioIdReal(parametros.becario_id);
+
+    if (parametros.usuario?.rol === Rol.BECARIO) {
+      const becario_solicitado = await this.resolverBecarioIdReal(parametros.becario_id);
+      if (becario_solicitado !== becario_id) {
+        throw new ForbiddenException(
+          'Solo puede eliminar archivos de sus propias entregas.',
+        );
+      }
+    } else if (esRolMentor(parametros.usuario?.rol) && this.becario_repo) {
       const ids_permitidos = await obtenerIdsBecariosDesignadosMentor(
         this.becario_repo,
         parametros.usuario,
@@ -6733,6 +6744,15 @@ export class EvaluacionesServicio {
     if (!entrega) {
       throw new NotFoundException(
         `No existe entrega registrada para el becario #${becario_id} en la tarea #${parametros.tarea_numero}.`,
+      );
+    }
+
+    if (
+      parametros.usuario?.rol === Rol.BECARIO &&
+      entrega.estado === EstadoEntregaTarea.REVISADO
+    ) {
+      throw new ForbiddenException(
+        'No puede eliminar archivos de una tarea que ya fue calificada por el docente.',
       );
     }
 
@@ -6802,8 +6822,19 @@ export class EvaluacionesServicio {
       throw new BadRequestException('Repositorio de entregas de Escuela de Líderes no disponible');
     }
 
-    const becario_id = await this.resolverBecarioIdReal(parametros.becario_id);
-    if (esRolMentor(parametros.usuario?.rol) && this.becario_repo) {
+    const becario_id =
+      parametros.usuario?.rol === Rol.BECARIO
+        ? await this.resolverBecarioIdReal(parametros.usuario.id)
+        : await this.resolverBecarioIdReal(parametros.becario_id);
+
+    if (parametros.usuario?.rol === Rol.BECARIO) {
+      const becario_solicitado = await this.resolverBecarioIdReal(parametros.becario_id);
+      if (becario_solicitado !== becario_id) {
+        throw new ForbiddenException(
+          'Solo puede eliminar archivos de sus propias entregas.',
+        );
+      }
+    } else if (esRolMentor(parametros.usuario?.rol) && this.becario_repo) {
       const ids_permitidos = await obtenerIdsBecariosDesignadosMentor(
         this.becario_repo,
         parametros.usuario,
@@ -6833,6 +6864,15 @@ export class EvaluacionesServicio {
     if (!entrega) {
       throw new NotFoundException(
         `No existe entrega registrada para el becario #${becario_id} en la tarea #${parametros.tarea_numero}.`,
+      );
+    }
+
+    if (
+      parametros.usuario?.rol === Rol.BECARIO &&
+      entrega.estado === EstadoEntregaTarea.REVISADO
+    ) {
+      throw new ForbiddenException(
+        'No puede eliminar archivos de una tarea que ya fue calificada por el docente.',
       );
     }
 
