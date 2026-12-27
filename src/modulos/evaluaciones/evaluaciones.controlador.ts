@@ -1369,6 +1369,27 @@ export class EvaluacionesControlador {
   }
 
   @Roles(Rol.SUPERVISOR, Rol.ADMINISTRADOR)
+  @Post('escuela-lideres/catalogo-tareas/lectura-fragmento-b64')
+  @ApiOperation({
+    summary: 'Subir un fragmento codificado en base64 de un archivo de lectura (sin multipart)',
+  })
+  async subirFragmentoLecturaBase64(@Body() body: any) {
+    const upload_id = String(body?.upload_id || '').trim();
+    const indice = Number(body?.indice);
+    const datos_base64 = typeof body?.datos_base64 === 'string' ? body.datos_base64.trim() : '';
+    if (!datos_base64) {
+      throw new BadRequestException('Se requiere el campo datos_base64 del fragmento.');
+    }
+    const buffer = Buffer.from(datos_base64, 'base64');
+    const resultado = await this.almacenamiento_servicio.guardarFragmentoTemporal(
+      upload_id,
+      indice,
+      buffer,
+    );
+    return { exito: true, upload_id, indice, bytes: resultado.bytes };
+  }
+
+  @Roles(Rol.SUPERVISOR, Rol.ADMINISTRADOR)
   @Post('escuela-lideres/catalogo-tareas/lectura-completar')
   @ApiOperation({
     summary: 'Ensamblar fragmentos de un archivo de material de lectura y guardarlo en R2',
@@ -1657,6 +1678,35 @@ export class EvaluacionesControlador {
       upload_id,
       indice,
       fragmento.buffer,
+    );
+    return {
+      exito: true,
+      upload_id,
+      indice,
+      bytes: resultado.bytes,
+    };
+  }
+
+  @Roles(Rol.BECARIO, Rol.SUPERVISOR, Rol.ADMINISTRADOR)
+  @Post('escuela-lideres/tarea/:numero/evidencia/fragmento-b64')
+  @ApiOperation({
+    summary: 'Subir un fragmento codificado en base64 de una evidencia (evita bloqueos multipart/WAF)',
+  })
+  async subirFragmentoEvidenciaBase64TareaLideres(
+    @Param('numero', ParseIntPipe) _numero: number,
+    @Body() body: any,
+  ) {
+    const upload_id = String(body?.upload_id || '').trim();
+    const indice = Number(body?.indice);
+    const datos_base64 = typeof body?.datos_base64 === 'string' ? body.datos_base64.trim() : '';
+    if (!datos_base64) {
+      throw new BadRequestException('Se requiere el campo datos_base64 del fragmento.');
+    }
+    const buffer = Buffer.from(datos_base64, 'base64');
+    const resultado = await this.almacenamiento_servicio.guardarFragmentoTemporal(
+      upload_id,
+      indice,
+      buffer,
     );
     return {
       exito: true,

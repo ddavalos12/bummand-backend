@@ -8,6 +8,8 @@ import { FiltroExcepcionesGlobal } from './nucleo/errores';
 export async function configurarAplicacion(
   app: NestExpressApplication,
 ): Promise<NestExpressApplication> {
+  app.useBodyParser('json', { limit: '4mb' });
+  app.useBodyParser('urlencoded', { extended: true, limit: '4mb' });
   app.enableCors({
     origin: true,
     methods: 'GET,HEAD,PUT,PATCH,POST,DELETE,OPTIONS',

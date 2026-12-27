@@ -259,8 +259,8 @@ export class AlmacenamientoServicio implements OnModuleInit {
     if (!/^[a-zA-Z0-9_-]{6,64}$/.test(id_limpio)) {
       throw new BadRequestException('Identificador de subida fragmentada inválido.');
     }
-    if (!Number.isInteger(indice) || indice < 0 || indice >= 50) {
-      throw new BadRequestException('Índice de fragmento inválido (debe estar entre 0 y 49).');
+    if (!Number.isInteger(indice) || indice < 0 || indice >= 100) {
+      throw new BadRequestException('Índice de fragmento inválido (debe estar entre 0 y 99).');
     }
     if (!Buffer.isBuffer(buffer) || buffer.length === 0) {
       throw new BadRequestException('El fragmento recibido está vacío.');
@@ -435,17 +435,25 @@ export class AlmacenamientoServicio implements OnModuleInit {
       throw new BadRequestException('Identificador de subida fragmentada inválido.');
     }
     const total = Number(parametros.total_fragmentos);
-    if (!Number.isInteger(total) || total < 1 || total > 50) {
-      throw new BadRequestException('Cantidad total de fragmentos inválida (1 a 50).');
+    if (!Number.isInteger(total) || total < 1 || total > 100) {
+      throw new BadRequestException('Cantidad total de fragmentos inválida (1 a 100).');
     }
 
     await this.asegurarRespaldoR2Cargado();
     const limite_bytes = parametros.max_bytes ?? 25 * 1024 * 1024;
-    const partes = await Promise.all(
-      Array.from({ length: total }, (_, idx) =>
-        this.leerFragmentoTemporal(id_limpio, idx),
-      ),
-    );
+    const partes: Buffer[] = new Array(total);
+    const tamano_lote = 8;
+    for (let inicio = 0; inicio < total; inicio += tamano_lote) {
+      const fin = Math.min(total, inicio + tamano_lote);
+      const resultados_lote = await Promise.all(
+        Array.from({ length: fin - inicio }, (_, k) =>
+          this.leerFragmentoTemporal(id_limpio, inicio + k),
+        ),
+      );
+      for (let k = 0; k < resultados_lote.length; k++) {
+        partes[inicio + k] = resultados_lote[k];
+      }
+    }
 
     const tamano_bytes = partes.reduce((acc, buf) => acc + buf.length, 0);
     if (tamano_bytes <= 0) {
