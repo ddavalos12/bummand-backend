@@ -88,6 +88,7 @@ describe('EvaluacionesServicio', () => {
       findOne: jest.fn(),
       create: jest.fn().mockImplementation((d) => ({ ...d, id: d.id || 1 })),
       save: jest.fn().mockImplementation((d) => Promise.resolve(d)),
+      delete: jest.fn().mockResolvedValue({ affected: 1 }),
     };
 
     becario_repo = {
@@ -3040,6 +3041,119 @@ describe('EvaluacionesServicio', () => {
       expect(entrega_bd.archivos_evidencia).toEqual([]);
       expect(entrega_bd.archivo_evidencia_url).toBeNull();
       expect(entrega_bd.estado).toBe(EstadoEntregaTarea.PENDIENTE);
+    });
+  });
+
+  describe('Evaluación Socioeconómica: eliminación para reintento y opciones infinitas (A..Z, AA, AB...)', () => {
+    it('elimina la evaluación socioeconómica de un becario y permite volver a realizarla', async () => {
+      becario_repo.findOne.mockResolvedValue({ id: 7, usuario_id: 77 });
+      periodo_repo.findOne.mockResolvedValue({ id: 2, estado: EstadoPeriodo.ABIERTO });
+
+      const registros_bd: any[] = [
+        {
+          id: 501,
+          becario_id: 7,
+          periodo_id: 2,
+          modulo_id: 5,
+          puntaje: 14.8,
+          estado: EstadoEvaluacion.COMPLETADO,
+        },
+      ];
+
+      evaluacion_repo.find.mockImplementation(async () => [...registros_bd]);
+      evaluacion_repo.delete.mockImplementation(async (id: number) => {
+        const idx = registros_bd.findIndex((r) => r.id === id);
+        if (idx >= 0) registros_bd.splice(idx, 1);
+        return { affected: idx >= 0 ? 1 : 0 };
+      });
+      evaluacion_repo.findOne.mockImplementation(async () => registros_bd[0] || null);
+      evaluacion_repo.save.mockImplementation(async (d: any) => ({ ...d, id: 502 }));
+
+      const res_eliminar = await servicio.eliminarEvaluacionSocioeconomica(7, 2);
+      expect(res_eliminar.exito).toBe(true);
+      expect(res_eliminar.eliminado).toBe(true);
+      expect(res_eliminar.cantidad_eliminadas).toBe(1);
+      expect(registros_bd.length).toBe(0);
+
+      // Ahora el becario puede volver a enviar su evaluación socioeconómica sin ConflictException
+      const nueva_ev = await servicio.procesarReceptorSocioeconomica({
+        becario_id: 7,
+        periodo_id: 2,
+        respuestas: { pregunta_1: 'A', pregunta_2: 'B' },
+      });
+      expect(nueva_ev.id).toBe(502);
+      expect(nueva_ev.estado).toBe(EstadoEvaluacion.COMPLETADO);
+    });
+
+    it('guarda preguntas adicionales con opciones más allá de Z (AA, AB, AC) y las puntúa sin truncar', async () => {
+      const opciones_29 = Array.from({ length: 29 }, (_, idx) => ({
+        inciso: idx < 26 ? String.fromCharCode(65 + idx) : `A${String.fromCharCode(65 + (idx - 26))}`,
+        texto: `Opción ${idx + 1}`,
+        puntaje: idx === 27 ? 1.0 : 0.25, // Inciso AB = 1.0 pt
+        color_semaforo: idx === 27 ? 'verde' : 'amarillo',
+      }));
+
+      const tabla_preguntas: any[] = [];
+      let siguiente_id = 1;
+
+      pregunta_bienestar_repo.findOne.mockImplementation(async ({ where }: any) => {
+        if (where?.id) return tabla_preguntas.find((p) => p.id === where.id) || null;
+        if (where?.numero_orden) {
+          return tabla_preguntas.find((p) => p.numero_orden === where.numero_orden) || null;
+        }
+        return null;
+      });
+      pregunta_bienestar_repo.create.mockImplementation((datos: any) => ({ ...datos }));
+      pregunta_bienestar_repo.save.mockImplementation(async (ent: any) => {
+        if (!ent.id) {
+          const nuevo = { ...ent, id: siguiente_id++ };
+          tabla_preguntas.push(nuevo);
+          return nuevo;
+        }
+        const idx = tabla_preguntas.findIndex((p) => p.id === ent.id);
+        if (idx >= 0) tabla_preguntas[idx] = { ...ent };
+        return ent;
+      });
+      pregunta_bienestar_repo.find.mockImplementation(async () =>
+        [...tabla_preguntas].sort((a, b) => a.numero_orden - b.numero_orden),
+      );
+
+      const guardadas = await servicio.actualizarCuestionarioBienestar({
+        preguntas: [
+          {
+            id: 1798581660650, // timestamp JS que no debe romper PostgreSQL int4
+            numero: 27,
+            titulo: 'Pregunta extendida con 29 opciones',
+            enunciado: '¿Seleccione una opción entre A y AC?',
+            categoria: 'Estudios y Proyecto de Vida',
+            opciones: opciones_29,
+          },
+        ],
+      });
+
+      expect(guardadas.length).toBe(1);
+      expect(guardadas[0].id).toBe(1);
+      expect(guardadas[0].numero_orden).toBe(27);
+      expect(guardadas[0].opciones.length).toBe(29);
+      expect(guardadas[0].opciones[25].inciso).toBe('Z');
+      expect(guardadas[0].opciones[26].inciso).toBe('AA');
+      expect(guardadas[0].opciones[27].inciso).toBe('AB');
+      expect(guardadas[0].opciones[28].inciso).toBe('AC');
+
+      // Verificar que procesarReceptorSocioeconomica puntúa pregunta #27 con inciso "AB" (1.0/1.0 -> 20 pts)
+      becario_repo.findOne.mockResolvedValue({ id: 9, usuario_id: 99 });
+      periodo_repo.findOne.mockResolvedValue({ id: 2, estado: EstadoPeriodo.ABIERTO });
+      evaluacion_repo.findOne.mockResolvedValue(null);
+      evaluacion_repo.save.mockImplementation(async (d: any) => ({ ...d, id: 777 }));
+
+      const ev = await servicio.procesarReceptorSocioeconomica({
+        becario_id: 9,
+        periodo_id: 2,
+        respuestas: { pregunta_27: 'AB' },
+      });
+
+      expect(ev.puntaje).toBe(20);
+      expect(ev.semaforo_socioeconomico).toBe('verde');
     });
   });
 });

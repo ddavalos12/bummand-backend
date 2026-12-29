@@ -427,8 +427,8 @@ export class EvaluacionesControlador {
   @Roles(Rol.BECARIO, Rol.SUPERVISOR, Rol.ADMINISTRADOR)
   @Get('cuestionario-bienestar')
   @ApiOperation({
-    summary: 'Obtener cuestionario de bienestar universitario (26 preguntas)',
-    description: 'Retorna las 26 preguntas oficiales ordenadas. Si la tabla está vacía, se inicializa automáticamente.',
+    summary: 'Obtener cuestionario de bienestar universitario (dinámico)',
+    description: 'Retorna las preguntas oficiales ordenadas del instrumento socioeconómico. Si la tabla está vacía, se inicializa automáticamente con las 26 preguntas base.',
   })
   @ApiResponse({ status: 200, description: 'Catálogo de preguntas de bienestar.', type: [PreguntaBienestar] })
   obtenerCuestionarioBienestar(): Promise<PreguntaBienestar[]> {
@@ -439,7 +439,7 @@ export class EvaluacionesControlador {
   @Put('cuestionario-bienestar')
   @ApiOperation({
     summary: 'Actualizar o personalizar cuestionario de bienestar universitario',
-    description: 'Permite a la institución modificar enunciados, incisos, puntajes o añadir preguntas.',
+    description: 'Permite a la institución modificar enunciados, incisos (A..Z, AA, AB... sin límite), puntajes o añadir/eliminar preguntas.',
   })
   @ApiResponse({ status: 200, description: 'Cuestionario actualizado con éxito.', type: [PreguntaBienestar] })
   actualizarCuestionarioBienestar(@Body() payload: any): Promise<PreguntaBienestar[]> {
@@ -559,6 +559,24 @@ export class EvaluacionesControlador {
     @Body() dto: RevisarSocioeconomicaDto,
   ) {
     return this.evaluaciones_servicio.aprobarEvaluacionSocioeconomica(becario_id, dto);
+  }
+
+  @Roles(Rol.SUPERVISOR, Rol.ADMINISTRADOR)
+  @Delete('socioeconomica/:becario_id')
+  @ApiOperation({
+    summary: 'Eliminar evaluación socioeconómica de un becario para habilitar nuevo llenado',
+    description: 'Elimina el registro de evaluación socioeconómica (Módulo 5) del becario en el periodo indicado (o vigente) para que pueda volver a realizar el cuestionario.',
+  })
+  @ApiParam({ name: 'becario_id', description: 'Identificador del becario', type: Number })
+  @ApiQuery({ name: 'periodo_id', required: false, type: Number })
+  eliminarSocioeconomica(
+    @Param('becario_id', ParseIntPipe) becario_id: number,
+    @Query('periodo_id') periodo_id?: number,
+  ) {
+    return this.evaluaciones_servicio.eliminarEvaluacionSocioeconomica(
+      becario_id,
+      periodo_id ? Number(periodo_id) : undefined,
+    );
   }
 
   @Roles(Rol.BECARIO, Rol.SUPERVISOR, Rol.ADMINISTRADOR)

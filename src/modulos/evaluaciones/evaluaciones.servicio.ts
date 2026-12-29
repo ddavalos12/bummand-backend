@@ -3065,37 +3065,153 @@ export class EvaluacionesServicio {
     return PREGUNTAS_BIENESTAR_DEFECTO as unknown as PreguntaBienestar[];
   }
 
+  private generarLetraInciso(indice_cero: number): string {
+    if (!Number.isFinite(indice_cero) || indice_cero < 0) return 'A';
+    let n = Math.floor(indice_cero);
+    let resultado = '';
+    while (n >= 0) {
+      resultado = String.fromCharCode(65 + (n % 26)) + resultado;
+      n = Math.floor(n / 26) - 1;
+    }
+    return resultado;
+  }
+
+  private normalizarIncisoAlfabetico(valor: unknown): string {
+    if (typeof valor !== 'string') return '';
+    const limpio = valor.trim().toUpperCase().replace(/[).:\s]+$/g, '');
+    return /^[A-Z]+$/.test(limpio) ? limpio : '';
+  }
+
   async actualizarCuestionarioBienestar(payload: any): Promise<PreguntaBienestar[]> {
     if (!this.pregunta_bienestar_repo) {
       throw new BadRequestException('Repositorio de preguntas de bienestar no disponible');
     }
+    const es_catalogo_completo =
+      Array.isArray(payload) || (payload && Array.isArray(payload.preguntas));
     const lista: any[] = Array.isArray(payload)
       ? payload
       : payload && Array.isArray(payload.preguntas)
-      ? payload.preguntas
-      : [payload];
+        ? payload.preguntas
+        : [payload];
 
-    for (const item of lista) {
-      if (!item) continue;
-      if (item.id) {
-        const existente = await this.pregunta_bienestar_repo.findOne({ where: { id: item.id } });
-        if (existente) {
-          Object.assign(existente, item);
-          await this.pregunta_bienestar_repo.save(existente);
-          continue;
+    const ids_conservados = new Set<number>();
+
+    for (let idx = 0; idx < lista.length; idx++) {
+      const item = lista[idx];
+      if (!item || typeof item !== 'object') continue;
+
+      const numero_orden_raw = Number(item.numero_orden ?? item.numero ?? idx + 1);
+      const numero_orden =
+        Number.isFinite(numero_orden_raw) && numero_orden_raw > 0
+          ? Math.floor(numero_orden_raw)
+          : idx + 1;
+
+      const opciones_crudas: any[] = Array.isArray(item.opciones) ? item.opciones : [];
+      const opciones_normalizadas = opciones_crudas.map((op: any, op_idx: number) => {
+        if (typeof op === 'string') {
+          const puntaje_auto =
+            opciones_crudas.length > 1
+              ? Number((1 - op_idx / (opciones_crudas.length - 1)).toFixed(2))
+              : 1.0;
+          return {
+            inciso: this.generarLetraInciso(op_idx),
+            texto: op.trim(),
+            puntaje: puntaje_auto,
+            semaforo:
+              puntaje_auto >= 0.75
+                ? 'verde'
+                : puntaje_auto >= 0.4
+                  ? 'amarillo'
+                  : 'rojo',
+          };
         }
+        const inciso_valido =
+          this.normalizarIncisoAlfabetico(op?.inciso ?? op?.letra) ||
+          this.generarLetraInciso(op_idx);
+        const puntaje_num = Number(op?.puntaje ?? 0);
+        const puntaje_seguro = Number.isFinite(puntaje_num)
+          ? Math.max(puntaje_num, 0)
+          : 0;
+        const semaforo_val =
+          op?.semaforo ||
+          op?.color_semaforo ||
+          (puntaje_seguro >= 0.75
+            ? 'verde'
+            : puntaje_seguro >= 0.4
+              ? 'amarillo'
+              : 'rojo');
+        return {
+          inciso: inciso_valido,
+          texto: String(op?.texto ?? op?.descripcion ?? '').trim(),
+          puntaje: puntaje_seguro,
+          semaforo: semaforo_val,
+        };
+      });
+
+      const datos_limpios = {
+        numero_orden,
+        titulo: String(item.titulo ?? `Indicador ${numero_orden}`).trim().slice(0, 150),
+        enunciado: String(item.enunciado ?? item.pregunta ?? '').trim(),
+        categoria: String(item.categoria ?? 'Bienestar General').trim().slice(0, 100),
+        opciones: opciones_normalizadas,
+        activa: item.activa !== undefined ? Boolean(item.activa) : true,
+      };
+
+      const id_candidato = Number(item.id);
+      const id_valido_pg =
+        Number.isInteger(id_candidato) &&
+        id_candidato > 0 &&
+        id_candidato <= 2147483647;
+
+      let existente: PreguntaBienestar | null = null;
+      if (id_valido_pg) {
+        existente = await this.pregunta_bienestar_repo.findOne({
+          where: { id: id_candidato },
+        });
       }
-      if (item.numero_orden) {
-        const existente = await this.pregunta_bienestar_repo.findOne({ where: { numero_orden: item.numero_orden } });
-        if (existente) {
-          Object.assign(existente, item);
-          await this.pregunta_bienestar_repo.save(existente);
-          continue;
-        }
+      if (!existente) {
+        existente = await this.pregunta_bienestar_repo.findOne({
+          where: { numero_orden },
+        });
       }
-      await this.pregunta_bienestar_repo.save(this.pregunta_bienestar_repo.create(item));
+
+      if (existente) {
+        Object.assign(existente, datos_limpios);
+        const guardada = await this.pregunta_bienestar_repo.save(existente);
+        if (guardada?.id) ids_conservados.add(Number(guardada.id));
+      } else {
+        const creada = this.pregunta_bienestar_repo.create(datos_limpios);
+        const guardada = await this.pregunta_bienestar_repo.save(creada);
+        if (guardada?.id) ids_conservados.add(Number(guardada.id));
+      }
     }
-    return this.pregunta_bienestar_repo.find({ order: { numero_orden: 'ASC' } });
+
+    if (
+      es_catalogo_completo &&
+      ids_conservados.size > 0 &&
+      typeof this.pregunta_bienestar_repo.delete === 'function'
+    ) {
+      const actuales = await this.pregunta_bienestar_repo.find({
+        order: { numero_orden: 'ASC' },
+      });
+      for (const reg of actuales) {
+        if (reg?.id && !ids_conservados.has(Number(reg.id))) {
+          await this.pregunta_bienestar_repo.delete(reg.id);
+        }
+      }
+    }
+
+    const resultado = await this.pregunta_bienestar_repo.find({
+      order: { numero_orden: 'ASC' },
+    });
+
+    this.tiempo_real_gateway?.notificarEvaluacion({
+      accion: 'cuestionario_bienestar_actualizado',
+      modulo_id: 5,
+      total_preguntas: resultado.length,
+    });
+
+    return resultado;
   }
 
   async procesarReceptorMentorQr(dto: ReceptorMentorQrDto, usuario?: Usuario): Promise<Evaluacion> {
@@ -3360,37 +3476,71 @@ export class EvaluacionesServicio {
           ? (dto as any).respuestas_26_preguntas
           : {};
 
+    let preguntas_catalogo: PreguntaBienestar[] = [];
+    try {
+      preguntas_catalogo = await this.obtenerCuestionarioBienestar();
+    } catch {
+      preguntas_catalogo = PREGUNTAS_BIENESTAR_DEFECTO as unknown as PreguntaBienestar[];
+    }
+    const mapa_preguntas = new Map<number, PreguntaBienestar>();
+    for (const p of preguntas_catalogo) {
+      if (p?.numero_orden) {
+        mapa_preguntas.set(Number(p.numero_orden), p);
+      }
+    }
+
     let puntaje_20 = 20;
     let total_respondidas = 0;
     let suma_puntos = 0;
+    let max_puntos = 0;
 
     for (const [key, val] of Object.entries(respuestas_fuente)) {
       const num = parseInt(String(key).replace(/\D+/g, ''), 10);
-      if (!isNaN(num) && num >= 1 && num <= 26 && typeof val === 'string') {
-        const letra = val.trim().toUpperCase().charAt(0);
-        if (letra === 'A' || letra === 'B' || letra === 'C' || letra === 'D') {
+      if (!isNaN(num) && num >= 1 && typeof val === 'string') {
+        const inciso = this.normalizarIncisoAlfabetico(val);
+        if (!inciso) continue;
+
+        const pregunta_cat = mapa_preguntas.get(num);
+        if (pregunta_cat && Array.isArray(pregunta_cat.opciones) && pregunta_cat.opciones.length > 0) {
+          const opcion_elegida = pregunta_cat.opciones.find(
+            (o) => this.normalizarIncisoAlfabetico(o?.inciso) === inciso,
+          );
+          if (opcion_elegida) {
+            const max_op = Math.max(
+              ...pregunta_cat.opciones.map((o) => Number(o?.puntaje) || 0),
+              1.0,
+            );
+            total_respondidas++;
+            suma_puntos += Number(opcion_elegida.puntaje) || 0;
+            max_puntos += max_op;
+            continue;
+          }
+        }
+
+        if (inciso === 'A' || inciso === 'B' || inciso === 'C' || inciso === 'D') {
           total_respondidas++;
+          max_puntos += 1.0;
           if (num === 19) {
-            if (letra === 'A') suma_puntos += 1.0;
-            else if (letra === 'B') suma_puntos += 0.5;
-            else if (letra === 'C') suma_puntos += 0.0;
-            else if (letra === 'D') suma_puntos += 0.5;
+            if (inciso === 'A') suma_puntos += 1.0;
+            else if (inciso === 'B') suma_puntos += 0.5;
+            else if (inciso === 'C') suma_puntos += 0.0;
+            else if (inciso === 'D') suma_puntos += 0.5;
           } else if (num >= 21 && num <= 26) {
-            if (letra === 'A') suma_puntos += 0.0;
-            else if (letra === 'B') suma_puntos += 0.33;
-            else if (letra === 'C') suma_puntos += 0.67;
-            else if (letra === 'D') suma_puntos += 1.0;
+            if (inciso === 'A') suma_puntos += 0.0;
+            else if (inciso === 'B') suma_puntos += 0.33;
+            else if (inciso === 'C') suma_puntos += 0.67;
+            else if (inciso === 'D') suma_puntos += 1.0;
           } else {
-            if (letra === 'A') suma_puntos += 1.0;
-            else if (letra === 'B') suma_puntos += 0.5;
-            else if (letra === 'C') suma_puntos += 0.0;
+            if (inciso === 'A') suma_puntos += 1.0;
+            else if (inciso === 'B') suma_puntos += 0.5;
+            else if (inciso === 'C') suma_puntos += 0.0;
           }
         }
       }
     }
 
-    if (total_respondidas > 0) {
-      const proporcion = suma_puntos / total_respondidas;
+    if (total_respondidas > 0 && max_puntos > 0) {
+      const proporcion = suma_puntos / max_puntos;
       puntaje_20 = Number((proporcion * 20).toFixed(1));
     } else {
       const valores: number[] = [];
@@ -3484,40 +3634,49 @@ export class EvaluacionesServicio {
     return guardada;
   }
 
-  private construirMapaRespuestas26(
+  private construirMapaRespuestasSocioeconomica(
     raw: Record<string, unknown> | null | undefined,
     puntaje_20: number,
-  ): Record<number, 'A' | 'B' | 'C' | 'D'> {
-    const mapa: Record<number, 'A' | 'B' | 'C' | 'D'> = {};
-    for (let n = 1; n <= 26; n++) {
-      if (n <= 20) {
-        if (puntaje_20 >= 16) mapa[n] = 'A';
-        else if (puntaje_20 >= 11) mapa[n] = n % 3 === 0 ? 'B' : 'A';
-        else mapa[n] = n % 2 === 0 ? 'B' : 'C';
-      } else {
-        if (puntaje_20 >= 16) mapa[n] = 'D';
-        else if (puntaje_20 >= 11) mapa[n] = 'C';
-        else mapa[n] = 'B';
-      }
-    }
+    total_preguntas = 26,
+  ): Record<number, string> {
+    const mapa_real: Record<number, string> = {};
 
     if (raw && typeof raw === 'object') {
       for (const [k, v] of Object.entries(raw)) {
         const num = parseInt(String(k).replace(/\D+/g, ''), 10);
-        if (isNaN(num) || num < 1 || num > 26) continue;
-        const inciso =
+        if (isNaN(num) || num < 1) continue;
+        const valor_raw =
           typeof v === 'string'
-            ? v.trim().toUpperCase().charAt(0)
+            ? v
             : typeof v === 'object' && v !== null && 'respuesta' in v
-              ? String((v as { respuesta?: unknown }).respuesta || '').trim().toUpperCase().charAt(0)
+              ? (v as { respuesta?: unknown }).respuesta
               : '';
-        if (inciso === 'A' || inciso === 'B' || inciso === 'C' || inciso === 'D') {
-          mapa[num] = inciso;
+        const inciso = this.normalizarIncisoAlfabetico(valor_raw);
+        if (inciso) {
+          mapa_real[num] = inciso;
         }
       }
     }
 
-    return mapa;
+    if (Object.keys(mapa_real).length > 0) {
+      return mapa_real;
+    }
+
+    const mapa_respaldo: Record<number, string> = {};
+    const limite = Math.max(total_preguntas, 26);
+    for (let n = 1; n <= limite; n++) {
+      if (n <= 20) {
+        if (puntaje_20 >= 16) mapa_respaldo[n] = 'A';
+        else if (puntaje_20 >= 11) mapa_respaldo[n] = n % 3 === 0 ? 'B' : 'A';
+        else mapa_respaldo[n] = n % 2 === 0 ? 'B' : 'C';
+      } else {
+        if (puntaje_20 >= 16) mapa_respaldo[n] = 'D';
+        else if (puntaje_20 >= 11) mapa_respaldo[n] = 'C';
+        else mapa_respaldo[n] = 'B';
+      }
+    }
+
+    return mapa_respaldo;
   }
 
   async obtenerNominaSocioeconomica(
@@ -3525,6 +3684,16 @@ export class EvaluacionesServicio {
     usuario?: Usuario,
     supervisor_id?: number,
   ) {
+    let total_preguntas_activas = 26;
+    try {
+      const catalogo = await this.obtenerCuestionarioBienestar();
+      if (Array.isArray(catalogo) && catalogo.length > 0) {
+        total_preguntas_activas = catalogo.length;
+      }
+    } catch {
+      total_preguntas_activas = 26;
+    }
+
     let becarios_bd: Becario[] = [];
     if (this.becario_repo?.find) {
       try {
@@ -3567,9 +3736,6 @@ export class EvaluacionesServicio {
       }
     }
 
-    const normalizar = (txt?: string | null) =>
-      txt ? txt.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim() : '';
-
     if (becarios_bd.length > 0) {
       return becarios_bd.map((b, idx) => {
         const ev = evaluaciones_mod5.find((e) => e.becario_id === b.id);
@@ -3594,8 +3760,15 @@ export class EvaluacionesServicio {
 
         const datos_form = (ev?.datos_formulario || {}) as Record<string, unknown>;
         const respuestas_mapa = tiene_evaluacion
-          ? this.construirMapaRespuestas26(datos_form, puntaje_sobre_20)
+          ? this.construirMapaRespuestasSocioeconomica(
+              datos_form,
+              puntaje_sobre_20,
+              total_preguntas_activas,
+            )
           : {};
+        const cantidad_contestadas = tiene_evaluacion
+          ? Object.keys(respuestas_mapa).length || total_preguntas_activas
+          : 0;
         const convalidado = Boolean(datos_form.convalidado || ev?.estado === EstadoEvaluacion.COMPLETADO);
         const estado = ev?.estado || (convalidado ? EstadoEvaluacion.COMPLETADO : EstadoEvaluacion.PENDIENTE);
 
@@ -3608,9 +3781,9 @@ export class EvaluacionesServicio {
           universidad: b.universidad || 'Sin especificar',
           carrera: b.carrera || 'General',
           semestre: b.modalidad_carrera || 'Semestral',
-          respuestas_contestadas: tiene_evaluacion ? 26 : 0,
-          respuestas_completadas: tiene_evaluacion ? 26 : 0,
-          total_preguntas: 26,
+          respuestas_contestadas: cantidad_contestadas,
+          respuestas_completadas: cantidad_contestadas,
+          total_preguntas: total_preguntas_activas,
           puntaje_20: puntaje_sobre_20,
           puntaje_sobre_20,
           puntaje_sobre_100,
@@ -3748,6 +3921,90 @@ export class EvaluacionesServicio {
 
   async aprobarEvaluacionSocioeconomica(becario_id: number, dto: RevisarSocioeconomicaDto) {
     return this.revisarEvaluacionSocioeconomica(becario_id, { ...dto, convalidado: true }, true);
+  }
+
+  async eliminarEvaluacionSocioeconomica(
+    becario_id_entrada: number,
+    periodo_id?: number,
+  ): Promise<{
+    exito: boolean;
+    eliminado: boolean;
+    becario_id: number;
+    periodo_id: number;
+    cantidad_eliminadas: number;
+    mensaje: string;
+  }> {
+    let becario_real_id = becario_id_entrada;
+    if (this.becario_repo?.findOne) {
+      const becario = await this.becario_repo.findOne({
+        where: [{ id: becario_id_entrada }, { usuario_id: becario_id_entrada }],
+      });
+      if (becario) {
+        becario_real_id = becario.id;
+      }
+    }
+
+    const periodo_id_real = await this.resolverPeriodoIdReal(
+      periodo_id,
+      !periodo_id,
+    );
+
+    let evaluaciones_a_eliminar: Evaluacion[] = [];
+    if (this.evaluacion_repo?.find) {
+      evaluaciones_a_eliminar = await this.evaluacion_repo.find({
+        where: {
+          becario_id: becario_real_id,
+          periodo_id: periodo_id_real,
+          modulo_id: 5,
+        },
+      });
+      if (evaluaciones_a_eliminar.length === 0 && !periodo_id) {
+        evaluaciones_a_eliminar = await this.evaluacion_repo.find({
+          where: {
+            becario_id: becario_real_id,
+            modulo_id: 5,
+          },
+        });
+      }
+    } else if (this.evaluacion_repo?.findOne) {
+      const encontrada = await this.evaluacion_repo.findOne({
+        where: {
+          becario_id: becario_real_id,
+          periodo_id: periodo_id_real,
+          modulo_id: 5,
+        },
+      });
+      if (encontrada) evaluaciones_a_eliminar = [encontrada];
+    }
+
+    let cantidad_eliminadas = 0;
+    for (const ev of evaluaciones_a_eliminar) {
+      if (ev?.id && typeof this.evaluacion_repo.delete === 'function') {
+        await this.evaluacion_repo.delete(ev.id);
+        cantidad_eliminadas++;
+      }
+    }
+
+    this.tiempo_real_gateway?.notificarEvaluacion({
+      accion: 'socioeconomica_eliminada',
+      modulo_id: 5,
+      becario_id: becario_real_id,
+      periodo_id: periodo_id_real,
+      estado: EstadoEvaluacion.PENDIENTE,
+      cantidad_eliminadas,
+    });
+
+    return {
+      exito: true,
+      eliminado: cantidad_eliminadas > 0,
+      becario_id: becario_real_id,
+      periodo_id: periodo_id_real,
+      cantidad_eliminadas,
+      mensaje:
+        cantidad_eliminadas > 0
+          ? 'Evaluación socioeconómica eliminada correctamente. El becario ya puede volver a realizar el cuestionario.'
+          : 'El becario no contaba con una evaluación socioeconómica registrada en este periodo.',
+    };
   }
 
   async obtenerEstructuraCalificacion() {
