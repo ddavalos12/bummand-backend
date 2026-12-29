@@ -795,6 +795,8 @@ describe('PdfServicio - Planillas Oficiales de Donación (Refrigerio y Transport
       expect(html).not.toContain('APROBADO_ADMINISTRACION');
       expect(html).toContain('Bs 20,00');
       expect(html).toContain('Tesorero Bumand');
+      expect(html).toContain('>Firma<');
+      expect(html.match(/class="celda-firma"/g) || []).toHaveLength(3);
       expect(html).not.toContain('Pamela Sanchez Cachi');
       expect(html).not.toContain('Encargado de Responsabilidad Social Diaconal');
       expect(html).not.toContain('Samuel Martín Durán Baspineiro');

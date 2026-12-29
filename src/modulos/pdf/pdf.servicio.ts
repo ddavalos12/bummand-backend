@@ -4326,6 +4326,7 @@ export class PdfServicio {
             .tabla-datos { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 7.5px; }
             .tabla-datos th { background-color: #007BBE; color: #FFFFFF; padding: 3.5px 3px; text-transform: uppercase; font-size: 6.8px; border: 1px solid #007BBE; word-break: break-word; }
             .tabla-datos td { padding: 2.5px 3px; border: 1px solid #CBD5E1; vertical-align: middle; word-break: break-word; overflow-wrap: break-word; }
+            .celda-firma { background-color: #FFFFFF; height: 22px; min-height: 22px; }
             .fila-total { background: #F1F5F9; font-weight: bold; }
             .tc { text-align: center; }
             .tr { text-align: right; }
@@ -6520,7 +6521,7 @@ export class PdfServicio {
 
     const filas_detalle_html =
       filas_consolidadas.length === 0
-        ? `<tr><td colspan="9" style="text-align: center; padding: 12px; color: #64748B;">No existen marcaciones individuales, permisos ni multas de Escuela de Líderes registrados en el rango (${escapar(rango_texto)}).</td></tr>`
+        ? `<tr><td colspan="10" style="text-align: center; padding: 12px; color: #64748B;">No existen marcaciones individuales, permisos ni multas de Escuela de Líderes registrados en el rango (${escapar(rango_texto)}).</td></tr>`
         : filas_consolidadas
             .map((f, idx_det) => {
               const fechas_html =
@@ -6574,6 +6575,7 @@ export class PdfServicio {
             <td style="text-align: center;">
               <span class="badge ${f.clase_estado}">${escapar(f.estado_final)}</span>
             </td>
+            <td class="celda-firma">&nbsp;</td>
           </tr>`;
             })
             .join('');
@@ -6604,6 +6606,7 @@ export class PdfServicio {
             .tabla-datos tfoot { display: table-row-group; }
             .tabla-datos th { background-color: #035683; color: #FFFFFF; padding: 3.5px 2.5px; text-transform: uppercase; font-size: 6.6px; border: 1px solid #035683; word-break: break-word; }
             .tabla-datos td { padding: 2.5px 3px; border: 1px solid #CBD5E1; vertical-align: middle; word-break: break-word; overflow-wrap: break-word; }
+            .celda-firma { background-color: #FFFFFF; height: 22px; min-height: 22px; }
             .badge { display: inline-block; padding: 1.5px 4px; border-radius: 3px; font-size: 6.4px; font-weight: bold; }
             .badge-exito { background: #D1FAE5; color: #065F46; }
             .badge-alerta { background: #FEF3C7; color: #92400E; }
@@ -6679,15 +6682,16 @@ export class PdfServicio {
           <table class="tabla-datos">
             <thead>
               <tr>
-                <th style="width: 3.5%;">#</th>
-                <th style="width: 21.5%;">Becario / C.I.</th>
-                <th style="width: 10.5%;">Fecha</th>
-                <th style="width: 6%;">Prog.</th>
-                <th style="width: 10.5%;">Ingreso GPS</th>
-                <th style="width: 7.5%;">Retraso</th>
-                <th style="width: 18.5%;">Permiso / Justificación</th>
-                <th style="width: 10%; text-align: right;">Multa (Bs)</th>
-                <th style="width: 12%;">Estado Final</th>
+                <th style="width: 3%;">#</th>
+                <th style="width: 19%;">Becario / C.I.</th>
+                <th style="width: 9.5%;">Fecha</th>
+                <th style="width: 5%;">Prog.</th>
+                <th style="width: 9%;">Ingreso GPS</th>
+                <th style="width: 6.5%;">Retraso</th>
+                <th style="width: 15.5%;">Permiso / Justificación</th>
+                <th style="width: 9.5%; text-align: right;">Multa (Bs)</th>
+                <th style="width: 10.5%;">Estado Final</th>
+                <th style="width: 12.5%;">Firma</th>
               </tr>
             </thead>
             <tbody>
