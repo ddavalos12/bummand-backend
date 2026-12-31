@@ -3155,5 +3155,57 @@ describe('EvaluacionesServicio', () => {
       expect(ev.puntaje).toBe(20);
       expect(ev.semaforo_socioeconomico).toBe('verde');
     });
+
+    it('revierte una aprobación accidental del Formulario F-03 preservando respuestas y PDF firmado', async () => {
+      becario_repo.findOne.mockResolvedValue({ id: 5, usuario_id: 54 });
+      periodo_repo.findOne.mockResolvedValue({ id: 2, estado: EstadoPeriodo.ABIERTO });
+
+      let eval_bd: any = {
+        id: 86,
+        becario_id: 5,
+        periodo_id: 2,
+        modulo_id: 1,
+        puntaje: 0,
+        estado: EstadoEvaluacion.COMPLETADO,
+        archivo_pdf: 'https://pub-buman.r2.dev/f03/firmado.pdf',
+        datos_formulario: {
+          convalidado: true,
+          documento_firmado_f03: { url: 'https://pub-buman.r2.dev/f03/firmado.pdf' },
+        },
+      };
+      let pastor_bd: any = {
+        id: 33,
+        evaluacion_id: 86,
+        pastor_nombre: 'David Felix Quispe Quispe',
+        campos_formulario: {
+          convalidado: true,
+          frecuencia_asistencia: 'Es miembro en plena comunión',
+          opinion_general: 'Gran líder',
+        },
+      };
+
+      evaluacion_repo.findOne.mockImplementation(async () => eval_bd);
+      evaluacion_repo.save.mockImplementation(async (d: any) => {
+        eval_bd = { ...d };
+        return eval_bd;
+      });
+      evaluacion_pastor_repo.findOne.mockImplementation(async () => pastor_bd);
+      evaluacion_pastor_repo.save.mockImplementation(async (d: any) => {
+        pastor_bd = { ...d };
+        return pastor_bd;
+      });
+
+      const res = await servicio.revertirAprobacionF03(5, 2);
+
+      expect(res.exito).toBe(true);
+      expect(res.revertido).toBe(true);
+      expect(res.estado).toBe(EstadoEvaluacion.EN_REVISION_ADMINISTRACION);
+      expect(eval_bd.estado).toBe(EstadoEvaluacion.EN_REVISION_ADMINISTRACION);
+      expect(eval_bd.puntaje).toBeNull();
+      expect(eval_bd.archivo_pdf).toBe('https://pub-buman.r2.dev/f03/firmado.pdf');
+      expect(eval_bd.datos_formulario.convalidado).toBe(false);
+      expect(pastor_bd.campos_formulario.convalidado).toBe(false);
+      expect(pastor_bd.campos_formulario.opinion_general).toBe('Gran líder');
+    });
   });
 });

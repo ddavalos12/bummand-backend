@@ -5960,6 +5960,89 @@ export class EvaluacionesServicio {
     };
   }
 
+  async revertirAprobacionF03(
+    becario_id_entrada: number,
+    periodo_id?: number,
+  ): Promise<{
+    exito: boolean;
+    revertido: boolean;
+    becario_id: number;
+    periodo_id: number;
+    estado: EstadoEvaluacion;
+    mensaje: string;
+  }> {
+    const becario_id = await this.resolverBecarioIdParaConsulta(
+      becario_id_entrada,
+    );
+    const periodo_id_real = await this.resolverPeriodoIdReal(
+      periodo_id,
+      !periodo_id,
+    );
+
+    const evaluacion = await this.evaluacion_repo.findOne({
+      where: { becario_id, periodo_id: periodo_id_real, modulo_id: 1 },
+    });
+
+    if (!evaluacion) {
+      throw new NotFoundException(
+        'No existe una evaluación F-03 registrada para revertir.',
+      );
+    }
+
+    const detalle_pastor =
+      this.evaluacion_pastor_repo
+        ? await this.evaluacion_pastor_repo.findOne({
+            where: { evaluacion_id: evaluacion.id },
+          })
+        : null;
+
+    const tiene_pdf = Boolean(
+      evaluacion.archivo_pdf ||
+        (evaluacion.datos_formulario as Record<string, any>)
+          ?.documento_firmado_f03?.url,
+    );
+    const nuevo_estado =
+      tiene_pdf || Boolean(detalle_pastor)
+        ? EstadoEvaluacion.EN_REVISION_ADMINISTRACION
+        : EstadoEvaluacion.BORRADOR;
+
+    evaluacion.estado = nuevo_estado;
+    evaluacion.puntaje = null as unknown as number;
+    evaluacion.datos_formulario = {
+      ...((evaluacion.datos_formulario as Record<string, any>) || {}),
+      convalidado: false,
+      aprobacion_revertida_en: new Date().toISOString(),
+    };
+    await this.evaluacion_repo.save(evaluacion);
+
+    if (detalle_pastor && this.evaluacion_pastor_repo) {
+      detalle_pastor.campos_formulario = {
+        ...((detalle_pastor.campos_formulario as Record<string, any>) || {}),
+        convalidado: false,
+      };
+      await this.evaluacion_pastor_repo.save(detalle_pastor);
+    }
+
+    this.tiempo_real_gateway?.notificarEvaluacion({
+      accion: 'f03_aprobacion_revertida',
+      modulo_id: 1,
+      becario_id,
+      periodo_id: periodo_id_real,
+      estado: nuevo_estado,
+      convalidado: false,
+    });
+
+    return {
+      exito: true,
+      revertido: true,
+      becario_id,
+      periodo_id: periodo_id_real,
+      estado: nuevo_estado,
+      mensaje:
+        'Aprobación del Formulario F-03 revertida correctamente. Se conservaron las respuestas y el documento firmado.',
+    };
+  }
+
   async eliminarDocumentoFirmadoF03(
     becario_id_entrada: number,
     periodo_id?: number,

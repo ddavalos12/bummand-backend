@@ -912,6 +912,39 @@ export class EvaluacionesControlador {
     return this.evaluaciones_servicio.registrarFormularioF03(becario_id, { ...dto, becario_id }, true, usuario);
   }
 
+  @Roles(Rol.ADMINISTRADOR, Rol.SUPERVISOR)
+  @Patch('f03/becario/:becario_id/revertir-aprobacion')
+  @ApiOperation({
+    summary: 'Revertir la aprobación/convalidación de un Formulario F-03 sin borrar respuestas ni PDF',
+    description: 'Devuelve una evaluación F-03 aprobada por error a estado en revisión de administración, limpiando el puntaje y la marca de convalidado, pero conservando las 13 respuestas y el documento firmado.',
+  })
+  @ApiParam({ name: 'becario_id', description: 'Identificador del becario', type: Number })
+  @ApiQuery({ name: 'periodo_id', required: false, type: Number })
+  revertirAprobacionF03(
+    @Param('becario_id', ParseIntPipe) becario_id: number,
+    @Query('periodo_id') periodo_id?: number,
+  ) {
+    return this.evaluaciones_servicio.revertirAprobacionF03(
+      becario_id,
+      periodo_id ? Number(periodo_id) : undefined,
+    );
+  }
+
+  @Roles(Rol.ADMINISTRADOR, Rol.SUPERVISOR)
+  @Post('f03/becario/:becario_id/revertir-aprobacion')
+  @ApiOperation({
+    summary: 'Alias POST para revertir la aprobación de un Formulario F-03',
+  })
+  revertirAprobacionF03Post(
+    @Param('becario_id', ParseIntPipe) becario_id: number,
+    @Query('periodo_id') periodo_id?: number,
+  ) {
+    return this.evaluaciones_servicio.revertirAprobacionF03(
+      becario_id,
+      periodo_id ? Number(periodo_id) : undefined,
+    );
+  }
+
   @Roles(Rol.ADMINISTRADOR)
   @Delete('f03/becario/:becarioId/documento-firmado')
   @ApiOperation({

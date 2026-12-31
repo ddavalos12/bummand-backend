@@ -793,6 +793,239 @@ export class PdfServicio {
     `;
   }
 
+  generarPdfEvaluacionF03VacioHtml(): string {
+    const preguntas_vacias: Array<{ numero: string; pregunta: string; opciones?: string; altura?: number }> = [
+      { numero: '1', pregunta: 'Nombre completo del becario universitario', altura: 22 },
+      {
+        numero: '2',
+        pregunta: '¿Con qué frecuencia el becario asiste a la iglesia?',
+        opciones: '[  ] Es miembro en plena comunión   [  ] Asiste regularmente   [  ] Asiste ocasionalmente   [  ] Casi no asiste',
+        altura: 24,
+      },
+      {
+        numero: '3',
+        pregunta: '¿Demuestra compromiso con el Señor y la Iglesia?',
+        opciones: '[  ] Sí   [  ] En proceso   [  ] No',
+        altura: 22,
+      },
+      {
+        numero: '4',
+        pregunta: '¿Ocupa actualmente algún cargo en la iglesia? Indique cuál:',
+        opciones: '[  ] Sí   [  ] No   —   Cargo: ___________________________________________',
+        altura: 24,
+      },
+      {
+        numero: '5',
+        pregunta: '¿Hasta el momento cómo ha cumplido con sus cargos?',
+        opciones: '[  ] Muy bien   [  ] Bien   [  ] Regular   [  ] Deficiente   [  ] No aplica',
+        altura: 24,
+      },
+      { numero: '6', pregunta: '¿Demuestra convicción al llamado de Dios? Explique:', altura: 34 },
+      { numero: '7', pregunta: '¿En qué áreas demuestra ejemplo en la congregación?', altura: 34 },
+      { numero: '8', pregunta: '¿Demuestra compromiso con las capacitaciones y estudios bíblicos?', altura: 30 },
+      { numero: '9', pregunta: '¿Cómo es su testimonio como cristiano dentro y fuera de la iglesia?', altura: 34 },
+      { numero: '10', pregunta: '¿Cómo se relaciona con los demás miembros y líderes?', altura: 30 },
+      { numero: '11', pregunta: '¿Se encuentra desarrollando o mentoreando a nuevos líderes?', altura: 30 },
+      {
+        numero: '12',
+        pregunta: 'Fortalezas y áreas por mejorar (debilidades) del becario',
+        opciones: 'Fortalezas:\n\nDebilidades / Áreas por mejorar:',
+        altura: 48,
+      },
+      { numero: '13', pregunta: '¿Cuál es su opinión general acerca del becario?', altura: 36 },
+    ];
+
+    const filas_preguntas = preguntas_vacias
+      .map(
+        (item, idx) => `
+          <tr style="background:${idx % 2 === 0 ? '#FFFFFF' : '#F8FAFC'};">
+            <td style="width:26px;text-align:center;font-weight:700;color:#035683;">${item.numero}</td>
+            <td style="width:38%;font-weight:600;color:#1A1A1A;">${this.escaparHtmlSeguro(item.pregunta)}</td>
+            <td style="height:${item.altura || 28}px;color:#475569;font-size:9px;vertical-align:top;white-space:pre-line;">${
+              item.opciones ? this.escaparHtmlSeguro(item.opciones) : '&nbsp;'
+            }</td>
+          </tr>
+        `,
+      )
+      .join('');
+
+    return `
+      <!DOCTYPE html>
+      <html lang="es">
+        <head>
+          <meta charset="UTF-8" />
+          <title>Formulario F-03 - Plantilla Oficial en Blanco</title>
+          <style>
+            @page { size: A4 portrait; margin: 12mm 14mm; }
+            * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+            body { font-family: 'Segoe UI', Helvetica, Arial, sans-serif; color: #1A1A1A; margin: 0; font-size: 10px; line-height: 1.38; }
+            .membrete { background: #035683; color: #FFFFFF; padding: 12px 16px; border-bottom: 4px solid #FFB600; border-radius: 10px 10px 0 0; display: flex; justify-content: space-between; align-items: center; }
+            .membrete h1 { margin: 0; font-size: 14px; letter-spacing: 0.4px; }
+            .membrete p { margin: 2px 0 0; font-size: 9px; opacity: 0.9; }
+            .titulo-doc { margin: 10px 0 8px; padding: 8px 12px; background: #F8FAFC; border: 1px solid #E5E7EB; border-left: 4px solid #00ABBD; border-radius: 8px; }
+            .titulo-doc h2 { margin: 0; font-size: 13px; color: #035683; }
+            .titulo-doc span { font-size: 9px; color: #64748B; }
+            .seccion-titulo { background: #035683; color: #FFFFFF; font-size: 9.5px; font-weight: 700; padding: 5px 10px; border-radius: 6px; margin: 10px 0 6px; text-transform: uppercase; letter-spacing: 0.3px; }
+            .grid-meta { width: 100%; border-collapse: collapse; margin-bottom: 6px; }
+            .grid-meta td { border: 1px solid #CBD5E1; padding: 7px 8px; background: #FFFFFF; width: 50%; vertical-align: top; }
+            .lbl { font-weight: 700; color: #035683; }
+            table.preguntas { width: 100%; border-collapse: collapse; margin-top: 4px; }
+            table.preguntas th, table.preguntas td { border: 1px solid #CBD5E1; padding: 6px 8px; vertical-align: top; }
+            table.preguntas th { background: #007BBE; color: #FFFFFF; font-size: 9px; text-transform: uppercase; }
+            .declaracion { background: #F8FAFC; border: 1px solid #CBD5E1; border-radius: 8px; padding: 12px 14px; margin-top: 6px; }
+            .bloque-segunda-hoja { page-break-before: always; break-before: page; page-break-inside: avoid; break-inside: avoid; padding-top: 12px; }
+            .bloque-segunda-hoja .seccion-titulo:first-child { margin-top: 0; }
+            .bloque-segunda-hoja .seccion-titulo { margin-top: 18px; }
+            .bloque-firmas { display: table; width: 100%; table-layout: fixed; margin-top: 14px; border-spacing: 12px 0; page-break-inside: avoid; break-inside: avoid; }
+            .caja-firma { display: table-cell; border: 1.2px solid #035683; border-radius: 10px; padding: 14px 12px; height: 132px; vertical-align: bottom; text-align: center; background: #FFFFFF; }
+            .caja-sello { display: table-cell; border: 1.2px dashed #007BBE; border-radius: 10px; padding: 14px 12px; height: 132px; vertical-align: space-between; text-align: center; background: #F8FAFC; }
+            .linea-firma { border-top: 1px solid #1A1A1A; margin: 58px 16px 6px; }
+            .nota-instruccion { margin-top: 16px; font-size: 8.5px; color: #475569; text-align: center; background: #EFF6FF; border: 1px solid #BFDBFE; border-radius: 6px; padding: 8px 12px; }
+            .sin-corte { white-space: nowrap; }
+          </style>
+        </head>
+        <body>
+          <div class="membrete">
+            <div>
+              <h1>DIACONÍA FRIF-IFD · PROGRAMA <span class="sin-corte">BUMAN&#8209;D</span></h1>
+              <p>Sistema Integral de Becas Universitarias — Módulo 01 (Liderazgo en la Iglesia)</p>
+            </div>
+            <div style="text-align:right;font-size:9px;">
+              <strong>Fecha:</strong> ____ / ____ / ________<br/>
+              <strong>Periodo / Gestión:</strong> __________________
+            </div>
+          </div>
+
+          <div class="titulo-doc">
+            <h2>FORMULARIO F-03: EVALUACIÓN PASTORAL DEL BECARIO</h2>
+            <span>Plantilla oficial en blanco para llenado manual, firma del pastor y sello de la congregación</span>
+          </div>
+
+          <div class="seccion-titulo">I. Datos del Pastor, Congregación y Becario</div>
+          <table class="grid-meta">
+            <tr>
+              <td><span class="lbl">Becario:</span></td>
+              <td><span class="lbl">C.I. Becario:</span></td>
+            </tr>
+            <tr>
+              <td><span class="lbl">Carrera / Universidad:</span></td>
+              <td><span class="lbl">Iglesia Local:</span></td>
+            </tr>
+            <tr>
+              <td><span class="lbl">Pastor Evaluador:</span></td>
+              <td><span class="lbl">Correo del Pastor:</span></td>
+            </tr>
+            <tr>
+              <td><span class="lbl">Celular del Pastor:</span></td>
+              <td><span class="lbl">Dirección de la Iglesia:</span></td>
+            </tr>
+            <tr>
+              <td><span class="lbl">Líder de Congregación:</span></td>
+              <td><span class="lbl">Cargo del Líder:</span></td>
+            </tr>
+          </table>
+
+          <div class="seccion-titulo">II. Referencias y Respuestas del Formulario F-03</div>
+          <table class="preguntas">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Pregunta / Criterio Ministerial</th>
+                <th>Respuesta del Pastor</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${filas_preguntas}
+            </tbody>
+          </table>
+
+          <div class="bloque-segunda-hoja">
+            <div class="seccion-titulo">III. Observaciones Adicionales del Pastor</div>
+            <div class="declaracion" style="min-height:80px;">&nbsp;</div>
+
+            <div class="seccion-titulo">IV. Declaración Jurada</div>
+            <div class="declaracion">
+              <p style="margin:0 0 12px;">Como pastor de la congregación del/la becario, declaro que todos los datos proporcionados en el presente Formulario F-03 son verídicos.</p>
+              <p style="margin:0;">
+                <span class="lbl">Nombre del Pastor:</span> ________________________________________ &nbsp;&nbsp;
+                <span class="lbl">C.I.:</span> ____________________
+              </p>
+            </div>
+
+            <div class="seccion-titulo">V. Firma del Pastor y Sello Oficial de la Iglesia</div>
+            <div class="bloque-firmas">
+              <div class="caja-firma">
+                <div class="linea-firma"></div>
+                <div style="font-weight:700;color:#035683;font-size:9.5px;">FIRMA DEL PASTOR</div>
+                <div style="font-size:8.5px;color:#475569;margin-top:4px;">Nombre: ___________________________</div>
+                <div style="font-size:8px;color:#64748B;margin-top:2px;">C.I.: ___________________</div>
+              </div>
+              <div class="caja-sello">
+                <div style="font-weight:700;color:#035683;font-size:9.5px;margin-bottom:36px;">SELLO DE LA IGLESIA</div>
+                <div style="font-size:8px;color:#94A3B8;margin-bottom:34px;">(Espacio reservado para sello oficial)</div>
+                <div style="font-size:8.5px;color:#1A1A1A;font-weight:600;">Fecha: ____ / ____ / ________</div>
+              </div>
+            </div>
+
+            <div class="nota-instruccion">
+              Una vez impreso, llenado, firmado por el pastor y sellado por la iglesia local, escanee o fotografíe este documento y súbalo en el apartado <strong>Módulo 01 · F-03</strong> del Sistema <span class="sin-corte">BUMAN&#8209;D</span> (app móvil o página web).
+            </div>
+          </div>
+        </body>
+      </html>
+    `;
+  }
+
+  async generarPdfEvaluacionF03Vacio(): Promise<Buffer> {
+    const html = this.generarPdfEvaluacionF03VacioHtml();
+    const datos_vacios: DatosPdfFormularioF03 = {
+      evaluacion_id: 0,
+      periodo_nombre: '__________________',
+      estado: 'EN BLANCO',
+      puntaje_texto: '____ / 20 pts',
+      becario_nombre: ' ',
+      becario_ci: ' ',
+      becario_carrera: ' ',
+      becario_universidad: ' ',
+      pastor_nombre: ' ',
+      pastor_correo: ' ',
+      pastor_celular: ' ',
+      iglesia_nombre: ' ',
+      iglesia_direccion: ' ',
+      lider_nombre: ' ',
+      lider_cargo: ' ',
+      preguntas: [
+        { numero: '1', pregunta: 'Nombre completo del becario universitario', respuesta: ' ' },
+        { numero: '2', pregunta: '¿Con qué frecuencia el becario asiste a la iglesia?', respuesta: '[ ] Plena comunion  [ ] Regular  [ ] Ocasional  [ ] Casi no asiste' },
+        { numero: '3', pregunta: '¿Demuestra compromiso con el Señor y la Iglesia?', respuesta: '[ ] Si  [ ] En proceso  [ ] No' },
+        { numero: '4', pregunta: '¿Ocupa actualmente algún cargo en la iglesia?', respuesta: '[ ] Si  [ ] No  - Cargo: _________________________' },
+        { numero: '5', pregunta: '¿Hasta el momento cómo ha cumplido con sus cargos?', respuesta: '[ ] Muy bien  [ ] Bien  [ ] Regular  [ ] Deficiente' },
+        { numero: '6', pregunta: '¿Demuestra convicción al llamado de Dios? Explicación', respuesta: ' ' },
+        { numero: '7', pregunta: '¿En qué áreas demuestra ejemplo en la congregación?', respuesta: ' ' },
+        { numero: '8', pregunta: '¿Demuestra compromiso con las capacitaciones y estudios bíblicos?', respuesta: ' ' },
+        { numero: '9', pregunta: '¿Cómo es su testimonio como cristiano dentro y fuera de la iglesia?', respuesta: ' ' },
+        { numero: '10', pregunta: '¿Cómo se relaciona con los demás miembros y líderes?', respuesta: ' ' },
+        { numero: '11', pregunta: '¿Se encuentra desarrollando o mentoreando a nuevos líderes?', respuesta: ' ' },
+        { numero: '12', pregunta: 'Fortalezas y áreas por mejorar (debilidades) del becario', respuesta: 'Fortalezas: _________________ | Debilidades: _________________' },
+        { numero: '13', pregunta: '¿Cuál es su opinión general acerca del becario?', respuesta: ' ' },
+      ],
+      observaciones: '',
+      declara_nombre: '______________________________',
+      declara_ci: '__________________',
+      declara_conforme: false,
+      fecha_emision: '____ / ____ / ________',
+    };
+    return this.generarPdf(
+      html,
+      {
+        format: 'A4',
+        landscape: false,
+        margin: { top: '12mm', right: '14mm', bottom: '12mm', left: '14mm' },
+      },
+      () => generarPdfFormularioF03Nativo(datos_vacios),
+    );
+  }
+
   async generarPdfEvaluacionF03(evaluacion: any): Promise<Buffer> {
     const datos_f03 = this.construirDatosPdfFormularioF03(evaluacion);
     const html = this.generarPdfEvaluacionF03Html(datos_f03);

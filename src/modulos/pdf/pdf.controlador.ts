@@ -19,6 +19,32 @@ export class PdfControlador {
     private readonly evaluaciones_servicio: EvaluacionesServicio,
   ) {}
 
+  @Get('formulario-f03-vacio')
+  @ApiOperation({
+    summary: 'Generar y descargar Formulario F-03 en blanco (sin datos) en PDF',
+    description: 'Genera mediante Puppeteer una plantilla oficial vacía del Formulario F-03 lista para imprimir y llenar manualmente por el pastor y la iglesia.',
+  })
+  @ApiProduces('application/pdf')
+  @ApiResponse({
+    status: 200,
+    description: 'Archivo binario del Formulario F-03 en blanco descargado.',
+    schema: {
+      type: 'string',
+      format: 'binary',
+    },
+  })
+  async generarFormularioF03Vacio(@Res() respuesta: Response) {
+    const buffer = await this.pdf_servicio.generarPdfEvaluacionF03Vacio();
+
+    respuesta.set({
+      'Content-Type': 'application/pdf',
+      'Content-Disposition': 'attachment; filename=Formulario_F03_Pastoral_En_Blanco.pdf',
+      'Content-Length': buffer.length,
+    });
+
+    respuesta.end(buffer);
+  }
+
   @Get('evaluacion/:id')
   @ApiOperation({
     summary: 'Generar y descargar informe de evaluación en PDF',

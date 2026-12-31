@@ -2307,5 +2307,39 @@ describe('PdfServicio - Planillas Oficiales de Donación (Refrigerio y Transport
       expect(pos_lizbeth).toBeGreaterThan(pos_adai);
       expect(pos_zulema).toBeGreaterThan(pos_lizbeth);
     });
+
+    it('genera Formulario F-03 en blanco sin datos precargados de becarios ni pastores', async () => {
+      const html_vacio = servicio.generarPdfEvaluacionF03VacioHtml();
+      expect(html_vacio).toContain('FORMULARIO F-03: EVALUACIÓN PASTORAL DEL BECARIO');
+      expect(html_vacio).toContain('Plantilla oficial en blanco');
+      expect(html_vacio).toContain('FIRMA DEL PASTOR');
+      expect(html_vacio).toContain('SELLO DE LA IGLESIA');
+      expect(html_vacio).toContain('page-break-before: always');
+      expect(html_vacio).not.toContain('Sin registrar');
+      expect(html_vacio).not.toContain('Sin responder');
+      expect(html_vacio).not.toContain('Estudiante BUMAN-D');
+
+      const navegador_caido = {
+        generarPdfDesdeHtml: jest
+          .fn()
+          .mockRejectedValue(new ServiceUnavailableException('Chromium no disponible')),
+      };
+      const servicio_nativo = new PdfServicio(
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        navegador_caido as unknown as NavegadorPdfServicio,
+      );
+      const bufer = await servicio_nativo.generarPdfEvaluacionF03Vacio();
+      expect(bufer.subarray(0, 5).toString('ascii')).toBe('%PDF-');
+      const doc = await PDFDocument.load(bufer);
+      expect(doc.getPageCount()).toBeGreaterThanOrEqual(2);
+    });
   });
 });
